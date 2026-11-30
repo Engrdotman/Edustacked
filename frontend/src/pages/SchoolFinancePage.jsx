@@ -303,7 +303,7 @@ export default function SchoolFinancePage({ navigate }) {
             <label>Bank<select required value={connection.bank_code} onChange={(e) => { const bank = banks.find((item) => String(item.code) === e.target.value); setConnection({ ...connection, bank_code: e.target.value, bank_name: bank?.name || '' }) }}><option value="">Select bank</option>{banks.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
             <label>Account number<input required inputMode="numeric" maxLength="12" placeholder="10-digit bank account number" value={connection.account_number} onChange={(e) => setConnection({ ...connection, account_number: e.target.value.replace(/\D/g, '') })} /></label>
             <label>Account type (optional)<input placeholder="e.g. School current account" value={connection.account_type} onChange={(e) => setConnection({ ...connection, account_type: e.target.value })} /></label>
-            <label>School phone (optional)<input type="tel" placeholder="+234…" value={connection.business_mobile} onChange={(e) => setConnection({ ...connection, business_mobile: e.target.value })} /></label>
+            <label>School phone {connection.provider === 'flutterwave' ? '(required for Flutterwave; leave blank to use the school profile phone)' : '(optional)'}<input type="tel" placeholder="+234…" value={connection.business_mobile} onChange={(e) => setConnection({ ...connection, business_mobile: e.target.value })} /></label>
             <button className="primary-button" disabled={busy || !connection.bank_code}>Verify account and connect</button>
           </>}
         </form>

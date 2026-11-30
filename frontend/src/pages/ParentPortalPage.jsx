@@ -81,11 +81,14 @@ export default function ParentPortalPage({ navigate }) {
     if (!reference) return
     let active = true
     const transactionId = query.get('transaction_id')
+    const providerStatus = (query.get('status') || '').toLowerCase()
+    const cancelled = !transactionId && ['cancelled', 'canceled', 'failed'].includes(providerStatus)
     setFeeWorking(true); setFeeError(''); setFeeSuccess('')
-    apiRequest(`parent/fees/payments/${encodeURIComponent(reference)}/`, { method: 'POST', body: transactionId ? { transaction_id: transactionId } : {} })
+    apiRequest(`parent/fees/payments/${encodeURIComponent(reference)}/`, { method: 'POST', body: cancelled ? { cancelled: true } : transactionId ? { transaction_id: transactionId } : {} })
       .then((result) => {
         if (!active) return
         if (result.status === 'success') setFeeSuccess(`Payment ${reference} is confirmed. Your receipt is ready below.`)
+        else if (cancelled) setFeeSuccess(`Payment ${reference} was cancelled or not completed. No fee was recorded; you can start a new payment when ready.`)
         else setFeeSuccess(`Payment ${reference} is ${result.status}. The school balance changes only after provider confirmation.`)
         return apiRequest('parent/students/').then((linked) => Promise.all(linked.map((item) => apiRequest(`parent/students/${item.id}/fees/`).catch(() => null))))
           .then((rows) => {

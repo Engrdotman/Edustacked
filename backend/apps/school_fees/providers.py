@@ -1,5 +1,6 @@
 """Provider operations for school-owned fee collection accounts."""
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -105,10 +106,36 @@ class FlutterwaveSchoolProvider(SchoolPaymentProvider):
         try:
             with urlopen(request, timeout=18) as response:
                 result = json.loads(response.read().decode())
-        except (HTTPError, URLError, TimeoutError, ValueError) as exc:
-            raise ValidationError({"payment": "Flutterwave could not complete the request. Check the bank details or retry shortly."}) from exc
+        except HTTPError as exc:
+            try:
+                body = json.loads(exc.read().decode("utf-8", errors="replace"))
+            except (TypeError, ValueError):
+                body = {}
+            detail = body.get("message") or body.get("error") if isinstance(body, dict) else ""
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail.get("type") or ""
+            detail = re.sub(r"\s+", " ", str(detail)).strip()[:240]
+            # Do not echo bank account numbers or credentials if the provider
+            # includes request values in its diagnostic message.
+            if payload and payload.get("account_number"):
+                detail = detail.replace(str(payload["account_number"]), "[account number]")
+            message = f"Flutterwave rejected {path} (HTTP {exc.code})"
+            if detail:
+                message += f": {detail}"
+            else:
+                message += ". Check the selected bank and account details, then retry."
+            raise ValidationError({"payment": message}) from exc
+        except (URLError, TimeoutError, ValueError) as exc:
+            raise ValidationError({"payment": "Flutterwave could not be reached. Check the provider status and retry."}) from exc
         if not isinstance(result, dict) or result.get("status") != "success":
-            raise ValidationError({"payment": "Flutterwave rejected the request. Check the account details and try again."})
+            detail = result.get("message") or result.get("error") if isinstance(result, dict) else ""
+            detail = re.sub(r"\s+", " ", str(detail)).strip()[:240]
+            message = "Flutterwave rejected the request"
+            if detail:
+                message += f": {detail}"
+            else:
+                message += ". Check the bank details and try again."
+            raise ValidationError({"payment": message})
         return result.get("data") or {}
 
     def banks(self):

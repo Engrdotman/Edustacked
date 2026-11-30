@@ -180,6 +180,19 @@ class SchoolFeesApiTests(TestCase):
         self.assertEqual(response.data["settings"]["account_number"], "••••6789")
         provider.connect_account.assert_called_once()
 
+    def test_flutterwave_connection_explains_missing_school_phone(self):
+        self.school.contact_phone = ""
+        self.school.save(update_fields=["contact_phone"])
+
+        response = self.api("post", "/api/v1/school-fees/settings/connect/", {
+            "provider": "flutterwave", "bank_code": "044", "bank_name": "Access Bank",
+            "account_number": "0690000031", "account_type": "savings", "business_mobile": "",
+        })
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertIn("Add a school contact phone number", str(response.data))
+        self.assertFalse(SchoolFeeSettings.objects.filter(school=self.school).exists())
+
     @override_settings(FRONTEND_BASE_URL="https://edustacked.example")
     @patch("apps.billing.providers.BachsProvider.connect_capabilities", return_value=set())
     def test_bachs_connect_is_disabled_until_eduStacked_platform_is_approved(self, connect_capabilities):
@@ -356,6 +369,57 @@ class SchoolFeesApiTests(TestCase):
         provider.initialize.assert_not_called()
 
     @patch("apps.school_fees.views.provider_for")
+    def test_repeated_checkout_request_reuses_pending_checkout_and_blocks_overlap(self, provider_for_mock):
+        self.configure_online()
+        charge = self.create_schedule().charges.get()
+        provider = Mock()
+        provider.initialize.return_value = {"authorization_url": "https://checkout.example.test/secure"}
+        provider_for_mock.return_value = provider
+        payload = {"allocations": [{"fee_charge_id": charge.pk, "amount_minor": 20_000}]}
+
+        first = self.api("post", "/api/v1/parent/fees/payments/initialize/", payload, user=self.parent)
+        retry = self.api("post", "/api/v1/parent/fees/payments/initialize/", payload, user=self.parent)
+        overlapping = self.api("post", "/api/v1/parent/fees/payments/initialize/", {
+            "allocations": [{"fee_charge_id": charge.pk, "amount_minor": 30_000}],
+        }, user=self.parent)
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED, first.data)
+        self.assertEqual(retry.status_code, status.HTTP_200_OK, retry.data)
+        self.assertEqual(retry.data["reference"], first.data["reference"])
+        self.assertEqual(retry.data["authorization_url"], first.data["authorization_url"])
+        self.assertEqual(overlapping.status_code, status.HTTP_400_BAD_REQUEST, overlapping.data)
+        self.assertEqual(SchoolFeePayment.objects.filter(channel=SchoolFeePayment.Channel.ONLINE).count(), 1)
+        provider.initialize.assert_called_once()
+
+    @patch("apps.school_fees.views.provider_for")
+    def test_parent_cancellation_marks_checkout_failed_without_changing_fee_balance(self, provider_for_mock):
+        self.configure_online()
+        charge = self.create_schedule().charges.get()
+        provider = Mock()
+        provider.initialize.return_value = {"authorization_url": "https://checkout.example.test/secure"}
+        provider_for_mock.return_value = provider
+        initialized = self.api("post", "/api/v1/parent/fees/payments/initialize/", {
+            "allocations": [{"fee_charge_id": charge.pk, "amount_minor": 20_000}],
+        }, user=self.parent)
+
+        cancelled = self.api(
+            "post", f"/api/v1/parent/fees/payments/{initialized.data['reference']}/",
+            {"cancelled": True}, user=self.parent,
+        )
+
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK, cancelled.data)
+        self.assertEqual(cancelled.data["status"], SchoolFeePayment.Status.FAILED)
+        self.assertEqual(charge_balance_value(charge), 100_000)
+        self.assertFalse(FeeLedgerEntry.objects.filter(payment__reference=initialized.data["reference"]).exists())
+
+        retry = self.api("post", "/api/v1/parent/fees/payments/initialize/", {
+            "allocations": [{"fee_charge_id": charge.pk, "amount_minor": 20_000}],
+        }, user=self.parent)
+        self.assertEqual(retry.status_code, status.HTTP_201_CREATED, retry.data)
+        self.assertNotEqual(retry.data["reference"], initialized.data["reference"])
+        self.assertEqual(provider.initialize.call_count, 2)
+
+    @patch("apps.school_fees.views.provider_for")
     def test_parent_can_pay_for_two_linked_children_in_one_online_checkout(self, provider_for_mock):
         self.configure_online()
         first_charge = self.create_schedule(amount=100_000).charges.get()
@@ -523,6 +587,16 @@ class SchoolFeesApiTests(TestCase):
         payload = json.dumps({"event": "charge.completed", "data": {"id": 654321, "tx_ref": payment.reference}}).encode()
         self.client.force_authenticate(user=None)
 
+        invalid_signature = self.client.post(
+            "/api/v1/webhooks/flutterwave/", data=payload,
+            content_type="application/json", HTTP_VERIF_HASH="incorrect",
+        )
+        self.assertEqual(invalid_signature.status_code, status.HTTP_401_UNAUTHORIZED)
+        provider.verify.assert_not_called()
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, SchoolFeePayment.Status.PENDING)
+        self.assertFalse(payment.ledger_entries.exists())
+
         first = self.client.post("/api/v1/webhooks/flutterwave/", data=payload, content_type="application/json", HTTP_VERIF_HASH="fee-flw-hook")
         duplicate = self.client.post("/api/v1/webhooks/flutterwave/", data=payload, content_type="application/json", HTTP_VERIF_HASH="fee-flw-hook")
         self.assertEqual(first.status_code, status.HTTP_200_OK, first.data)
@@ -531,6 +605,10 @@ class SchoolFeesApiTests(TestCase):
         self.assertEqual(payment.status, SchoolFeePayment.Status.SUCCESS)
         self.assertEqual(payment.allocations.count(), 1)
         self.assertEqual(payment.ledger_entries.filter(kind=FeeLedgerEntry.Kind.PAYMENT).count(), 1)
+        charge_list = self.api("get", f"/api/v1/school-fees/charges/?student={self.student.pk}")
+        charge_row = charge_list.data["results"][0]
+        self.assertEqual(charge_row["payment_status"], "partial")
+        self.assertEqual(charge_row["paid_minor"], 25_000)
         provider.verify.assert_called_once_with(654321)
 
     def test_termii_failure_does_not_undo_physical_payment_and_receipt_code_is_hashed(self):

@@ -667,18 +667,69 @@ class ParentPaymentInitializeView(ParentFeeView):
         guardian = self.guardian_for_student(request, charges[0].student)
         if guardian is None:
             raise serializers.ValidationError({"detail": "A guardian profile linked to this student is required to make an online payment."})
-        reference = f"EDUF-{timezone.now():%y%m%d}-{__import__('secrets').token_hex(6).upper()}"
-        payment = SchoolFeePayment.objects.create(
-            school=school, channel=SchoolFeePayment.Channel.ONLINE,
-            method=SchoolFeePayment.Method.CARD, provider=setting.provider,
-            reference=reference, amount_minor=total, currency="NGN", status=SchoolFeePayment.Status.PENDING,
-            payer=request.user, guardian=guardian, payer_email=request.user.email,
-            provider_metadata={
-                "pending_allocations": normalized,
-                "provider_account_id": setting.provider_account_id,
-                "subaccount_id": setting.provider_account_id,
-            },
-        )
+        requested_allocations = {item["fee_charge_id"]: item["amount_minor"] for item in normalized}
+        # Serialize checkout creation per fee charge. This prevents two tabs or
+        # a double-click from opening separate provider sessions for the same
+        # outstanding balance. Repeating the identical request returns its
+        # existing checkout URL, making initialization safely retryable.
+        with transaction.atomic():
+            locked_charges = list(
+                FeeCharge.objects.select_for_update()
+                .filter(pk__in=charge_ids)
+                .order_by("pk")
+            )
+            if len(locked_charges) != len(charge_ids):
+                raise serializers.ValidationError({"allocations": "One or more selected fees are no longer available."})
+            locked_by_id = {charge.pk: charge for charge in locked_charges}
+            for charge_id, amount_minor in requested_allocations.items():
+                if amount_minor > charge_balance(locked_by_id[charge_id]):
+                    raise serializers.ValidationError({"allocations": "A selected fee balance changed. Refresh the page and try again."})
+
+            pending_payments = SchoolFeePayment.objects.select_for_update().filter(
+                school=school,
+                channel=SchoolFeePayment.Channel.ONLINE,
+                status=SchoolFeePayment.Status.PENDING,
+            ).order_by("pk")
+            for pending in pending_payments:
+                pending_allocations = {
+                    int(item["fee_charge_id"]): int(item["amount_minor"])
+                    for item in pending.provider_metadata.get("pending_allocations", [])
+                    if isinstance(item, dict)
+                    and str(item.get("fee_charge_id", "")).isdigit()
+                    and str(item.get("amount_minor", "")).isdigit()
+                }
+                if not (requested_allocations.keys() & pending_allocations.keys()):
+                    continue
+                if (
+                    pending.payer_id == request.user.pk
+                    and pending.provider == setting.provider
+                    and pending.provider_metadata.get("provider_account_id") == setting.provider_account_id
+                    and pending_allocations == requested_allocations
+                ):
+                    if pending.authorization_url:
+                        return Response({
+                            "reference": pending.reference,
+                            "authorization_url": pending.authorization_url,
+                            "amount_minor": pending.amount_minor,
+                            "status": pending.status,
+                        }, status=status.HTTP_200_OK)
+                    raise serializers.ValidationError({"detail": "This checkout is still being prepared. Retry in a moment."})
+                raise serializers.ValidationError({
+                    "allocations": "A checkout for one of these fees is already pending. Continue that checkout or verify its status before starting another."
+                })
+
+            reference = f"EDUF-{timezone.now():%y%m%d}-{__import__('secrets').token_hex(6).upper()}"
+            payment = SchoolFeePayment.objects.create(
+                school=school, channel=SchoolFeePayment.Channel.ONLINE,
+                method=SchoolFeePayment.Method.CARD, provider=setting.provider,
+                reference=reference, amount_minor=total, currency="NGN", status=SchoolFeePayment.Status.PENDING,
+                payer=request.user, guardian=guardian, payer_email=request.user.email,
+                provider_metadata={
+                    "pending_allocations": normalized,
+                    "provider_account_id": setting.provider_account_id,
+                    "subaccount_id": setting.provider_account_id,
+                },
+            )
         callback_url = f"{settings.FRONTEND_BASE_URL}/parent?fees_payment={reference}"
         try:
             provider = provider_for(setting.provider)
@@ -734,6 +785,12 @@ class ParentPaymentDetailView(ParentFeeView):
 
     def post(self, request, reference, **kwargs):
         payment = self.get_payment(request, reference)
+        if request.data.get("cancelled") is True:
+            if payment.status == SchoolFeePayment.Status.PENDING:
+                payment.status = SchoolFeePayment.Status.FAILED
+                payment.save(update_fields=["status", "updated_at"])
+            student_ids = set(linked_student_queryset(request.user).values_list("id", flat=True))
+            return Response(public_payment(payment, student_ids=student_ids))
         if payment.status not in {SchoolFeePayment.Status.PENDING, SchoolFeePayment.Status.FAILED}:
             student_ids = set(linked_student_queryset(request.user).values_list("id", flat=True))
             return Response(public_payment(payment, student_ids=student_ids))
