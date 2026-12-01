@@ -10,17 +10,16 @@ Module 10 adds one-time report-card credit purchases. It does not add subscripti
 - Failed finalization writes no debit. Insufficient credits leaves an approved card available for later publication.
 - A data migration grandfathered each existing finalized student/session/term as `legacy_waived=true`, without retroactive debit or balance changes.
 
+## Credit prices and first-school offer
+
+- The platform owner maintains the standard volume tiers and full-session discount in **Platform administration → Report-card credit pricing**. The billing page asks the server for a current quote and displays the amount before checkout; older fixed package prices are not the active pricing policy.
+- A school can buy credits for one term or all three terms in an academic session. Full-session savings apply only when configured and when the purchase covers the session's active-student requirement.
+- The grandfathered rate is ₦100 per credit for the first successful termly purchase only. It is limited to two school approvals, and each approved school must have no more than 100 active students. The benefit cannot be used for a full-session purchase, cannot stack with volume/session savings, and is consumed only after provider verification succeeds. A pending checkout reserves the benefit; failed or abandoned checkout does not consume it.
+- The platform owner must verify the school and its active-student count before using one of the two grandfathered approvals. Existing and future school payments use the standard rates after the one-term benefit is consumed.
+
 ## Packages and provider setup
 
-Migration `0003_seed_credit_packages` creates the three active packages below. Prices are stored in kobo, and the billing screen shows both total and per-credit prices. Existing package rows outside these three are deactivated for new checkout, not deleted; historical payments and package references remain intact.
-
-| Package | Credits | Price per credit | Total |
-| --- | ---: | ---: | ---: |
-| Starter | 100 | ₦300 | ₦30,000 |
-| Growth | 300 | ₦150 | ₦45,000 |
-| School | 500 | ₦100 | ₦50,000 |
-
-The 300-credit rate is set to ₦150 so its total stays below the 500-credit package, while maintaining the larger-volume discount. Platform administrators can manage descriptions and active status in Django Admin. The server reads price and quantity from the package row; clients can submit only a package id.
+Prices are stored in kobo. Legacy package rows are retained for old clients and payment history; their descriptions no longer publish a fixed rate. New checkout uses server-side volume tiers, with the quote saved onto the payment before the provider checkout begins.
 
 Set `PAYSTACK_SECRET_KEY` in `backend/.env` or the deployment secret manager. Keep it server-side. The API initializes checkout in NGN kobo with an internal unique reference, then redirects to the returned Paystack authorization URL. A browser callback alone never grants credits. Callback verification and signed webhook events converge on the same idempotent fulfillment service.
 
@@ -39,13 +38,17 @@ School APIs use authentication and the selected authorized school in `X-School-I
 | Endpoint | Purpose |
 | --- | --- |
 | `GET billing/credits/` | Own school's balance and credit rule |
-| `GET billing/packages/` | Active packages |
-| `POST billing/purchases/` | Initialize checkout using a package id |
+| `GET billing/public-pricing/` | Public live volume tiers for the welcome page |
+| `GET billing/pricing/` / `POST billing/pricing/` | Read pricing and request a server-calculated quote |
+| `GET billing/packages/` | Active legacy packages, with current server pricing |
+| `POST billing/purchases/` | Initialize checkout using a credit quantity and term/session scope |
 | `GET billing/payments/` | Paginated own-school payment history |
 | `GET/POST billing/payments/{reference}/` | Read status / verify a pending payment with Paystack |
 | `GET billing/transactions/` | Paginated append-only credit ledger |
 | `GET billing/report-card-records/` | Paginated charged and grandfathered periods |
 | `POST billing/paystack/webhook/` | Public signed Paystack event receiver |
+| `GET/PATCH platform/billing/pricing/` | Superuser-managed volume tiers and full-session discount |
+| `POST platform/billing/pricing/eligibility/` | Audit a school-specific rate approval; grandfathered approvals enforce the two-school and 100-student limits |
 | `POST platform/billing/adjustments/` | Superuser adjustment with signed amount, reason, and unique reference |
 | `GET platform/billing/issues/` | Open reversal/mismatch review issues |
 | `POST platform/billing/issues/{id}/resolve/` | Superuser resolution note; does not change a balance |

@@ -10,12 +10,15 @@ from django.utils import timezone
 from apps.report_cards.models import ReportCard, ReportCardAuditEvent, ReportCardRevision
 from apps.report_cards.services import validate_revision_ready
 from apps.schools.models import School
+from apps.academics.models import AcademicSession, Term
 
 from .models import (
     CreditAccount, CreditPayment, CreditTransaction, ReconciliationIssue,
-    ReportCardBilling, StaffSeatAccount, StaffSeatPlan,
+    ReportCardBilling, StaffSeatAccount, StaffSeatPlan, CreditPricingAuditEvent,
+    CreditPricingSettings, CreditPricingTier, SchoolCreditPricingEligibility,
 )
 from .providers import BachsProvider, FlutterwaveProvider, PaystackProvider
+from .pricing import quote_credit_purchase
 
 
 def paystack_signature_is_valid(raw_body, signature):
@@ -77,7 +80,7 @@ def current_balance(school):
 
 
 @transaction.atomic
-def initialize_purchase(school, user, package, provider_name="paystack", provider=None):
+def initialize_purchase(school, user, package=None, provider_name="paystack", provider=None, *, credits=None, academic_session=None, term=None, purchase_scope=CreditPayment.PurchaseScope.TERM):
     provider_name = (provider_name or "flutterwave").lower()
     providers = {"flutterwave": FlutterwaveProvider, "bachs": BachsProvider, "paystack": PaystackProvider}
     provider_class = providers.get(provider_name)
@@ -87,16 +90,51 @@ def initialize_purchase(school, user, package, provider_name="paystack", provide
     email = (user.email or "").strip()
     if not email:
         raise ValidationError({"email": "A valid account email is required to purchase credits."})
+    if credits is None:
+        if package is None:
+            raise ValidationError({"credits": "Enter a credit quantity."})
+        credits = package.credits
+    quote = quote_credit_purchase(
+        school=school, credits=credits, purchase_scope=purchase_scope,
+        academic_session=academic_session, term=term, lock_eligibility=True,
+    )
+    if quote["eligibility_status"] == "reserved":
+        raise ValidationError({"pricing": "This special school rate is reserved by a pending checkout. Verify or complete that payment first."})
     reference = f"EDU{secrets.token_hex(14)}"
+    pricing_snapshot = dict(quote["pricing_snapshot"])
+    pricing_snapshot.update({
+        "total_discount_minor": quote["total_discount_minor"],
+        "academic_session_id": quote["academic_session_id"],
+        "academic_session_name": quote["academic_session_name"],
+        "term_id": quote["term_id"],
+        "term_name": quote["term_name"],
+        "eligibility_id": quote["eligibility_id"],
+        "eligibility_expires_at": quote["eligibility_expires_at"],
+        "active_student_count": quote["active_student_count"],
+        "required_full_session_credits": quote["required_full_session_credits"],
+    })
     payment = CreditPayment.objects.create(
-        school=school, package=package, package_name=package.name,
-        credits=package.credits, amount_minor=package.price_minor, provider=provider_name,
+        school=school, package=package,
+        package_name=package.name if package else f"{int(credits):,} report-card credits",
+        credits=quote["credits"], amount_minor=quote["amount_minor"],
+        base_amount_minor=quote["base_amount_minor"], gross_amount_minor=quote["gross_amount_minor"],
+        unit_price_minor=quote["unit_price_minor"], volume_discount_minor=quote["volume_discount_minor"],
+        special_discount_minor=quote["special_discount_minor"], session_discount_minor=quote["session_discount_minor"],
+        pricing_category=quote["pricing_category"], purchase_scope=purchase_scope,
+        academic_session_id=quote["academic_session_id"], term_id=quote["term_id"],
+        pricing_eligibility_id=quote["eligibility_id"], pricing_snapshot=pricing_snapshot,
+        provider=provider_name,
         reference=reference, customer_email=email, created_by=user,
+    )
+    CreditPricingAuditEvent.objects.create(
+        action="purchase_initialized", actor=user, school=school, eligibility_id=quote["eligibility_id"],
+        payment=payment, reason="Server-calculated credit pricing saved before provider checkout.",
+        after_snapshot=pricing_snapshot,
     )
     callback_url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/app/billing?reference={reference}"
     if not settings.DEBUG and not callback_url.startswith("https://"):
         raise ValidationError({"callback_url": "Billing checkout requires an HTTPS frontend callback in production."})
-    checkout = provider.initialize(email=email, amount_minor=package.price_minor, reference=reference, callback_url=callback_url)
+    checkout = provider.initialize(email=email, amount_minor=quote["amount_minor"], reference=reference, callback_url=callback_url)
     if not checkout.get("authorization_url", "").startswith("https://"):
         raise ValidationError({"payment": "The provider returned an invalid checkout URL."})
     payment.authorization_url = checkout["authorization_url"]
@@ -173,6 +211,41 @@ def apply_provider_result(payment, data):
         _validated_success(payment, data)
         if payment.status == CreditPayment.Status.REVERSED:
             return payment
+        special_eligibility = None
+        if payment.pricing_category in {
+            CreditPayment.PricingCategory.GRANDFATHERED,
+            CreditPayment.PricingCategory.EARLY_SCHOOL,
+        } and payment.pricing_eligibility_id:
+            special_eligibility = SchoolCreditPricingEligibility.objects.select_for_update().get(pk=payment.pricing_eligibility_id)
+            prior_verified_purchase = CreditPayment.objects.filter(
+                school=payment.school,
+                product_type=CreditPayment.ProductType.REPORT_CARD_CREDITS,
+                status__in=(CreditPayment.Status.SUCCESS, CreditPayment.Status.REVERSED),
+                verified_at__isnull=False,
+            ).exclude(pk=payment.pk).exists()
+            already_used = payment.status != CreditPayment.Status.SUCCESS and (
+                bool(special_eligibility.consumed_at)
+                or (payment.pricing_category == CreditPayment.PricingCategory.GRANDFATHERED and prior_verified_purchase)
+            )
+            if already_used:
+                issue_kind = "early_school_discount_reuse" if payment.pricing_category == CreditPayment.PricingCategory.EARLY_SCHOOL else "grandfathered_discount_reuse"
+                payment.status = CreditPayment.Status.REVERSED
+                payment.verified_at = timezone.now()
+                payment.provider_transaction_id = str(data.get("id", ""))
+                payment.save(update_fields=("status", "verified_at", "provider_transaction_id", "updated_at"))
+                ReconciliationIssue.objects.get_or_create(
+                    kind=issue_kind, provider_reference=payment.reference,
+                    defaults={"school": payment.school, "payment": payment,
+                              "description": "A second checkout using a one-time special school rate completed after the benefit had already been consumed. Credits were not added; refund or manual pricing reconciliation is required."},
+                )
+                CreditPricingAuditEvent.objects.create(
+                    action="purchase_price_reconciliation", actor=None, school=payment.school,
+                    eligibility=special_eligibility, payment=payment,
+                    reason="Verified provider payment arrived after the one-time special school rate was consumed.",
+                    before_snapshot={"status": CreditPayment.Status.PENDING},
+                    after_snapshot={"status": CreditPayment.Status.REVERSED, "credit_allocation": "held_for_reconciliation"},
+                )
+                return payment
         if payment.status != CreditPayment.Status.SUCCESS:
             if payment.product_type == CreditPayment.ProductType.STAFF_SEATS:
                 account, _ = StaffSeatAccount.objects.select_for_update().get_or_create(school=payment.school)
@@ -186,8 +259,23 @@ def apply_provider_result(payment, data):
                     school=payment.school, kind=CreditTransaction.Kind.PURCHASE,
                     amount=payment.credits, description=f"Verified purchase: {payment.package_name}",
                     payment=payment, actor=None, reference_key=f"payment:{payment.reference}",
-                    metadata={"provider": payment.provider, "provider_transaction_id": str(data.get("id", ""))},
+                    metadata={"provider": payment.provider, "provider_transaction_id": str(data.get("id", "")), "pricing": payment.pricing_snapshot},
                 )
+            if special_eligibility and special_eligibility.consumed_at is None:
+                special_eligibility.consumed_at = timezone.now()
+                special_eligibility.save(update_fields=("consumed_at", "updated_at"))
+                consumed_action = "early_school_benefit_consumed" if payment.pricing_category == CreditPayment.PricingCategory.EARLY_SCHOOL else "grandfathered_benefit_consumed"
+                CreditPricingAuditEvent.objects.create(
+                    action=consumed_action, actor=None, school=payment.school,
+                    eligibility=special_eligibility, payment=payment,
+                    reason="The one-time special school rate was consumed by a verified payment.",
+                    after_snapshot=payment.pricing_snapshot,
+                )
+            CreditPricingAuditEvent.objects.create(
+                action="purchase_verified", actor=None, school=payment.school, eligibility=special_eligibility,
+                payment=payment, reason="Provider payment verified and credits added to the school wallet.",
+                after_snapshot={**payment.pricing_snapshot, "provider_transaction_id": str(data.get("id", "")), "verified_at": timezone.now().isoformat()},
+            )
         payment.status = CreditPayment.Status.SUCCESS
         payment.verified_at = timezone.now()
         payment.provider_transaction_id = str(data.get("id", ""))
@@ -204,6 +292,12 @@ def apply_provider_result(payment, data):
         elif payment.status == CreditPayment.Status.PENDING:
             payment.status = CreditPayment.Status.FAILED
             payment.save(update_fields=("status", "updated_at"))
+            CreditPricingAuditEvent.objects.create(
+                action="purchase_failed", actor=None, school=payment.school,
+                eligibility=payment.pricing_eligibility, payment=payment,
+                reason="Provider verification confirmed that the payment was not completed; no credits were added.",
+                after_snapshot={**payment.pricing_snapshot, "status": CreditPayment.Status.FAILED},
+            )
     return payment
 
 

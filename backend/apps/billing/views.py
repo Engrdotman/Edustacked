@@ -1,9 +1,14 @@
+import csv
 import json
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.http import Http404
+from django.http import HttpResponse
+from django.db.models import Count, F, Q, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
@@ -11,16 +16,25 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.academics.models import AcademicSession
 from apps.schools.models import School
 from apps.schools.permissions import HasSchoolPermission, IsPlatformSuperadmin
 from apps.schools.tenancy import resolve_authorized_school
+from apps.students.models import Student, StudentEnrollment
 
-from .models import CreditAccount, CreditPackage, CreditPayment, CreditTransaction, ReconciliationIssue, ReportCardBilling
+from .models import (
+    CreditAccount, CreditPackage, CreditPayment, CreditPricingAuditEvent,
+    CreditPricingSettings, CreditPricingTier, CreditTransaction,
+    ReconciliationIssue, ReportCardBilling, SchoolCreditPricingEligibility,
+)
 from .models import StaffSeatAccount, StaffSeatPlan
 from .serializers import (
-    AdjustmentSerializer, CreditPackageSerializer, CreditPaymentSerializer,
+    AdjustmentSerializer, CreditEligibilityGrantSerializer,
+    CreditPackageSerializer, CreditPaymentSerializer, CreditPricingConfigurationSerializer,
+    CreditPricingQuoteSerializer, CreditPricingTierSerializer,
     CreditTransactionSerializer, IssueResolutionSerializer, PurchaseSerializer,
-    ReconciliationIssueSerializer, ReportCardBillingSerializer, StaffSeatPurchaseSerializer, StaffSeatPlanSerializer,
+    ReconciliationIssueSerializer, ReportCardBillingSerializer, SchoolCreditPricingEligibilitySerializer,
+    StaffSeatPurchaseSerializer, StaffSeatPlanSerializer,
 )
 from .services import (
     apply_provider_result, bachs_signature_is_valid, current_balance, initialize_staff_seat_purchase,
@@ -28,6 +42,7 @@ from .services import (
     initialize_purchase, paystack_signature_is_valid, platform_adjustment,
 )
 from .providers import BachsProvider, FlutterwaveProvider, PaystackProvider
+from .pricing import GRANDFATHERED_STUDENT_LIMIT, active_tiers, grandfathered_eligibilities, quote_credit_purchase
 
 
 class BillingPagination(PageNumberPagination):
@@ -50,10 +65,73 @@ class BillingOverviewView(SchoolBillingView):
         return Response({"balance": current_balance(school), "consumption_rule": "One credit for each student's first finalized report card per academic term. Preview, download, reprint, and later revisions are free."})
 
 
+class CreditPricingView(SchoolBillingView):
+    def get(self, request, **kwargs):
+        school = self.school(request)
+        pricing_settings = CreditPricingSettings.current()
+        eligibility = SchoolCreditPricingEligibility.objects.filter(school=school, is_active=True).order_by("-approved_at").first()
+        sessions = []
+        for session in AcademicSession.objects.filter(school=school).prefetch_related("terms").order_by("-start_date"):
+            active_students = StudentEnrollment.objects.filter(
+                school=school, academic_session=session, status=StudentEnrollment.Status.ACTIVE,
+            ).values("student_id").distinct().count()
+            sessions.append({
+                "id": session.pk,
+                "name": session.name,
+                "status": session.status,
+                "active_student_count": active_students,
+                "required_full_session_credits": active_students * 3,
+                "terms": [{"id": row.pk, "name": row.name, "sequence": row.sequence, "status": row.status} for row in session.terms.order_by("sequence")],
+            })
+        eligibility_data = None
+        if eligibility:
+            now = timezone.now()
+            state = "revoked" if not eligibility.is_active else "consumed" if eligibility.consumed_at else "expired" if eligibility.expires_at and eligibility.expires_at <= now else "active"
+            eligibility_data = {"category": eligibility.category, "status": state, "expires_at": eligibility.expires_at}
+        return Response({
+            "tiers": CreditPricingTierSerializer(active_tiers(), many=True).data,
+            "full_session_discount_basis_points": pricing_settings.full_session_discount_basis_points,
+            "eligibility": eligibility_data,
+            "sessions": sessions,
+            "standard_base_unit_price_minor": active_tiers()[0].unit_price_minor if active_tiers() else 35_000,
+        })
+
+    def post(self, request, **kwargs):
+        school = self.school(request)
+        serializer = CreditPricingQuoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            quote = quote_credit_purchase(school=school, **serializer.validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(getattr(exc, "message_dict", None) or exc.messages) from exc
+        return Response(quote)
+
+
+class PublicCreditPricingView(APIView):
+    permission_classes = (AllowAny,)
+
+    def get(self, request, **kwargs):
+        pricing_settings = CreditPricingSettings.current()
+        return Response({
+            "tiers": CreditPricingTierSerializer(active_tiers(), many=True).data,
+            "full_session_discount_basis_points": pricing_settings.full_session_discount_basis_points,
+            "grandfathered_offer": {
+                "school_limit": 2,
+                "active_student_limit": GRANDFATHERED_STUDENT_LIMIT,
+                "unit_price_minor": 10_000,
+            },
+        })
+
+
 class CreditPackageListView(SchoolBillingView):
     def get(self, request, **kwargs):
-        self.school(request)
-        packages = CreditPackage.objects.filter(is_active=True)
+        school = self.school(request)
+        packages = list(CreditPackage.objects.filter(is_active=True))
+        # Keep older clients working while reflecting the current tenant's
+        # server-side price instead of the package's retired static amount.
+        for package in packages:
+            quote = quote_credit_purchase(school=school, credits=package.credits)
+            package.price_minor = quote["amount_minor"]
         return Response(CreditPackageSerializer(packages, many=True).data)
 
 
@@ -89,6 +167,246 @@ class PlatformCreditPackageDetailView(APIView):
         return Response(CreditPackageSerializer(package).data)
 
 
+class PlatformCreditPricingView(APIView):
+    permission_classes = (IsAuthenticated, IsPlatformSuperadmin)
+
+    def get(self, request, **kwargs):
+        pricing_settings = CreditPricingSettings.current()
+        schools = School.objects.annotate(
+            current_student_count=Count("students", filter=Q(students__status=Student.Status.ACTIVE), distinct=True),
+        ).order_by("created_at", "id")
+        school_rows = [{
+            "id": row.pk, "name": row.name, "created_at": row.created_at,
+            "verification_status": row.verification_status, "current_student_count": row.current_student_count,
+        } for row in schools]
+        eligibilities = SchoolCreditPricingEligibility.objects.select_related("school", "approved_by", "revoked_by")
+        audit_events = CreditPricingAuditEvent.objects.select_related("actor", "school").order_by("-created_at")[:30]
+        sessions = AcademicSession.objects.select_related("school").order_by("-start_date", "school__name")
+        return Response({
+            "tiers": CreditPricingTierSerializer(active_tiers(), many=True).data,
+            "full_session_discount_basis_points": pricing_settings.full_session_discount_basis_points,
+            "grandfathered_school_limit": 2,
+            "grandfathered_student_limit": GRANDFATHERED_STUDENT_LIMIT,
+            "grandfathered_slots_used": grandfathered_eligibilities().count(),
+            "schools": school_rows,
+            "eligibilities": SchoolCreditPricingEligibilitySerializer(eligibilities, many=True).data,
+            "sessions": [{"id": row.pk, "school_id": row.school_id, "school_name": row.school.name, "name": row.name} for row in sessions],
+            "audit_events": [{
+                "id": row.pk, "action": row.action, "actor": row.actor.get_full_name() or row.actor.email if row.actor else "System",
+                "school": row.school.name if row.school_id else "All schools", "reason": row.reason,
+                "created_at": row.created_at, "before_snapshot": row.before_snapshot,
+                "after_snapshot": row.after_snapshot,
+            } for row in audit_events],
+        })
+
+    @transaction.atomic
+    def patch(self, request, **kwargs):
+        serializer = CreditPricingConfigurationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        pricing_settings = CreditPricingSettings.objects.select_for_update().filter(pk=1).first() or CreditPricingSettings.current()
+        before = {
+            "full_session_discount_basis_points": pricing_settings.full_session_discount_basis_points,
+            "tiers": list(CreditPricingTier.objects.order_by("min_credits").values("min_credits", "max_credits", "unit_price_minor")),
+        }
+        CreditPricingTier.objects.all().delete()
+        CreditPricingTier.objects.bulk_create([
+            CreditPricingTier(
+                min_credits=row["min_credits"], max_credits=row.get("max_credits"),
+                unit_price_minor=row["unit_price_minor"], display_order=index,
+            ) for index, row in enumerate(data["tiers"])
+        ])
+        pricing_settings.full_session_discount_basis_points = data["full_session_discount_basis_points"]
+        pricing_settings.save(update_fields=("full_session_discount_basis_points", "updated_at"))
+        after = {
+            "full_session_discount_basis_points": pricing_settings.full_session_discount_basis_points,
+            "tiers": list(CreditPricingTier.objects.order_by("min_credits").values("min_credits", "max_credits", "unit_price_minor")),
+        }
+        CreditPricingAuditEvent.objects.create(
+            action="pricing_configuration_changed", actor=request.user, reason=data["reason"],
+            before_snapshot=before, after_snapshot=after,
+        )
+        return Response({**after, "message": "Pricing saved. Existing purchases keep their recorded prices."})
+
+
+class PlatformCreditEligibilityView(APIView):
+    permission_classes = (IsAuthenticated, IsPlatformSuperadmin)
+
+    def get(self, request, **kwargs):
+        rows = SchoolCreditPricingEligibility.objects.select_related("school", "approved_by", "revoked_by")
+        return Response(SchoolCreditPricingEligibilitySerializer(rows, many=True).data)
+
+    @transaction.atomic
+    def post(self, request, **kwargs):
+        serializer = CreditEligibilityGrantSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        school = School.objects.filter(pk=data["school"], is_active=True).first()
+        if school is None:
+            raise serializers.ValidationError({"school": "Select an active school."})
+        if data["category"] == SchoolCreditPricingEligibility.Category.GRANDFATHERED:
+            CreditPricingSettings.current()
+            CreditPricingSettings.objects.select_for_update().get(pk=1)
+            grandfathered_count = grandfathered_eligibilities().count()
+            if grandfathered_count >= 2:
+                raise serializers.ValidationError({"school": "The two grandfathered school places have already been assigned."})
+            if SchoolCreditPricingEligibility.objects.filter(
+                school=school,
+                category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            ).exists():
+                raise serializers.ValidationError({"school": "This school has already used or been assigned a grandfathered place."})
+            active_students = Student.objects.filter(school=school, status=Student.Status.ACTIVE).count()
+            if active_students > GRANDFATHERED_STUDENT_LIMIT:
+                raise serializers.ValidationError({"school": f"Grandfathered pricing is limited to schools with no more than {GRANDFATHERED_STUDENT_LIMIT} active students."})
+            prior_or_pending_payment = CreditPayment.objects.filter(
+                school=school,
+                product_type=CreditPayment.ProductType.REPORT_CARD_CREDITS,
+            ).filter(
+                Q(status=CreditPayment.Status.PENDING)
+                | Q(status__in=(CreditPayment.Status.SUCCESS, CreditPayment.Status.REVERSED), verified_at__isnull=False),
+            ).exists()
+            if prior_or_pending_payment:
+                raise serializers.ValidationError({"school": "Grandfathered pricing must be approved before the school starts a credit checkout or completes its first credit payment."})
+        if SchoolCreditPricingEligibility.objects.select_for_update().filter(school=school, is_active=True).exists():
+            raise serializers.ValidationError({"school": "This school already has an active special pricing approval. Revoke it before changing its category."})
+        eligibility = SchoolCreditPricingEligibility.objects.create(
+            school=school, category=data["category"], reason=data["reason"],
+            approved_by=request.user, expires_at=data.get("expires_at"),
+        )
+        snapshot = SchoolCreditPricingEligibilitySerializer(eligibility).data
+        CreditPricingAuditEvent.objects.create(
+            action="school_pricing_approved", actor=request.user, school=school,
+            eligibility=eligibility, reason=data["reason"],
+            after_snapshot={**snapshot, "active_student_count_at_approval": Student.objects.filter(school=school, status=Student.Status.ACTIVE).count()},
+        )
+        return Response(snapshot, status=status.HTTP_201_CREATED)
+
+
+class PlatformCreditEligibilityRevokeView(APIView):
+    permission_classes = (IsAuthenticated, IsPlatformSuperadmin)
+
+    @transaction.atomic
+    def post(self, request, pk, **kwargs):
+        serializer = IssueResolutionSerializer(data={"resolution": request.data.get("reason", "")})
+        serializer.is_valid(raise_exception=True)
+        eligibility = SchoolCreditPricingEligibility.objects.select_for_update().select_related("school").filter(pk=pk, is_active=True).first()
+        if eligibility is None:
+            return Response({"detail": "Active pricing eligibility was not found."}, status=status.HTTP_404_NOT_FOUND)
+        if eligibility.category == SchoolCreditPricingEligibility.Category.GRANDFATHERED and (
+            eligibility.consumed_at is not None
+            or CreditPayment.objects.filter(pricing_eligibility=eligibility).filter(
+                Q(status=CreditPayment.Status.PENDING) | Q(verified_at__isnull=False),
+            ).exists()
+        ):
+            raise serializers.ValidationError({"eligibility": "A grandfathered place cannot be reassigned after checkout begins or a payment verification is recorded."})
+        before = SchoolCreditPricingEligibilitySerializer(eligibility).data
+        eligibility.is_active = False
+        eligibility.revoked_by = request.user
+        eligibility.revoked_at = timezone.now()
+        eligibility.save(update_fields=("is_active", "revoked_by", "revoked_at", "updated_at"))
+        after = SchoolCreditPricingEligibilitySerializer(eligibility).data
+        CreditPricingAuditEvent.objects.create(
+            action="school_pricing_revoked", actor=request.user, school=eligibility.school,
+            eligibility=eligibility, reason=serializer.validated_data["resolution"],
+            before_snapshot=before, after_snapshot=after,
+        )
+        return Response(after)
+
+
+def _credit_report_payments(params):
+    payments = CreditPayment.objects.filter(product_type=CreditPayment.ProductType.REPORT_CARD_CREDITS).select_related("school", "academic_session", "term")
+    school_id = params.get("school")
+    session_id = params.get("academic_session")
+    purchase_type = params.get("purchase_type")
+    if school_id:
+        if not str(school_id).isdigit():
+            raise serializers.ValidationError({"school": "Choose a valid school."})
+        payments = payments.filter(school_id=int(school_id))
+    if session_id:
+        if not str(session_id).isdigit():
+            raise serializers.ValidationError({"academic_session": "Choose a valid academic session."})
+        payments = payments.filter(academic_session_id=int(session_id))
+    if purchase_type:
+        if purchase_type not in CreditPayment.PurchaseScope.values:
+            raise serializers.ValidationError({"purchase_type": "Choose a termly or full-session purchase."})
+        payments = payments.filter(purchase_scope=purchase_type)
+    for key, lookup in (("date_from", "created_at__date__gte"), ("date_to", "created_at__date__lte")):
+        value = params.get(key)
+        if value:
+            parsed = parse_date(value)
+            if parsed is None:
+                raise serializers.ValidationError({key: "Use YYYY-MM-DD for dates."})
+            payments = payments.filter(**{lookup: parsed})
+    return payments
+
+
+class PlatformCreditPricingReportView(APIView):
+    permission_classes = (IsAuthenticated, IsPlatformSuperadmin)
+
+    def get(self, request, **kwargs):
+        payments = _credit_report_payments(request.query_params)
+        verified = payments.filter(status=CreditPayment.Status.SUCCESS, verified_at__isnull=False)
+        metrics = verified.aggregate(
+            credits_sold=Coalesce(Sum("credits"), Value(0)),
+            gross_revenue_minor=Coalesce(Sum("base_amount_minor"), Value(0)),
+            amount_collected_minor=Coalesce(Sum("amount_minor"), Value(0)),
+            volume_discount_minor=Coalesce(Sum("volume_discount_minor"), Value(0)),
+            special_discount_minor=Coalesce(Sum("special_discount_minor"), Value(0)),
+            session_discount_minor=Coalesce(Sum("session_discount_minor"), Value(0)),
+        )
+        transaction_rows = payments.order_by("-created_at", "-id")[:100]
+        schools = School.objects.all()
+        if request.query_params.get("school"):
+            schools = schools.filter(pk=request.query_params["school"])
+        available = CreditAccount.objects.filter(school__in=schools).aggregate(total=Coalesce(Sum("balance"), Value(0)))["total"]
+        usage = CreditTransaction.objects.filter(kind=CreditTransaction.Kind.REPORT_CARD)
+        if request.query_params.get("school"):
+            usage = usage.filter(school_id=request.query_params["school"])
+        if request.query_params.get("academic_session"):
+            usage = usage.filter(report_card_billing__academic_session_id=request.query_params["academic_session"])
+        for key, lookup in (("date_from", "created_at__date__gte"), ("date_to", "created_at__date__lte")):
+            value = request.query_params.get(key)
+            if value:
+                usage = usage.filter(**{lookup: parse_date(value)})
+        consumed = abs(usage.aggregate(total=Coalesce(Sum("amount"), Value(0)))["total"])
+        categories = list(verified.values("pricing_category").annotate(
+            payment_count=Count("id"), credits=Coalesce(Sum("credits"), Value(0)),
+            gross_revenue_minor=Coalesce(Sum("base_amount_minor"), Value(0)),
+            amount_collected_minor=Coalesce(Sum("amount_minor"), Value(0)),
+            discounts_minor=Coalesce(Sum("volume_discount_minor") + Sum("special_discount_minor") + Sum("session_discount_minor"), Value(0)),
+        ).order_by("pricing_category"))
+        return Response({
+            "metrics": {
+                **metrics, "credits_consumed": consumed, "credits_unused_current": available,
+                "total_discounts_minor": metrics["volume_discount_minor"] + metrics["special_discount_minor"] + metrics["session_discount_minor"],
+                "verified_payment_count": verified.count(),
+            },
+            "revenue_by_category": categories,
+            "transactions": CreditPaymentSerializer(transaction_rows, many=True).data,
+            "unused_balance_note": "Current wallet balance is a live total and is not attributed to a purchase date or academic session because credits share one school wallet.",
+        })
+
+
+class PlatformCreditPricingExportView(APIView):
+    permission_classes = (IsAuthenticated, IsPlatformSuperadmin)
+
+    def get(self, request, **kwargs):
+        payments = _credit_report_payments(request.query_params).order_by("-created_at", "-id")
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="edustacked-credit-purchases.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Created", "School", "Reference", "Status", "Purchase type", "Academic session", "Term", "Pricing category", "Credits", "Unit price (kobo)", "Base amount (kobo)", "Volume discount (kobo)", "Special discount (kobo)", "Session discount (kobo)", "Amount paid (kobo)", "Currency"])
+        for payment in payments.iterator():
+            writer.writerow([
+                payment.created_at.isoformat(), payment.school.name, payment.reference, payment.status,
+                payment.purchase_scope, payment.academic_session.name if payment.academic_session_id else "",
+                payment.term.name if payment.term_id else "", payment.pricing_category, payment.credits,
+                payment.unit_price_minor, payment.base_amount_minor, payment.volume_discount_minor,
+                payment.special_discount_minor, payment.session_discount_minor, payment.amount_minor, payment.currency,
+            ])
+        return response
+
+
 class PurchaseInitializeView(SchoolBillingView):
     required_school_permission = "billing.purchase"
 
@@ -96,11 +414,18 @@ class PurchaseInitializeView(SchoolBillingView):
         school = self.school(request)
         serializer = PurchaseSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        package = CreditPackage.objects.filter(pk=serializer.validated_data["package"], is_active=True).first()
-        if package is None:
-            raise serializers.ValidationError({"package": "Select an active credit package."})
+        data = serializer.validated_data
+        package = None
+        if data.get("package"):
+            package = CreditPackage.objects.filter(pk=data["package"], is_active=True).first()
+            if package is None:
+                raise serializers.ValidationError({"package": "Select an active credit package."})
         try:
-            payment = initialize_purchase(school, request.user, package, serializer.validated_data["provider"])
+            payment = initialize_purchase(
+                school, request.user, package, data["provider"],
+                credits=data.get("credits"), academic_session=data.get("academic_session"),
+                term=data.get("term"), purchase_scope=data["purchase_scope"],
+            )
         except (DjangoValidationError, ImproperlyConfigured) as exc:
             raise serializers.ValidationError(getattr(exc, "message_dict", None) or getattr(exc, "messages", [str(exc)])) from exc
         return Response(CreditPaymentSerializer(payment).data, status=status.HTTP_201_CREATED)

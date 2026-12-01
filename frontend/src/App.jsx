@@ -39,6 +39,7 @@ const CbtResultsPage = lazy(() => import('./pages/CbtResultsPage.jsx'))
 const ServicesPage = lazy(() => import('./pages/ServicesPage.jsx'))
 const SchoolSMSPage = lazy(() => import('./pages/SchoolSMSPage.jsx'))
 const PlatformSMSPage = lazy(() => import('./pages/PlatformSMSPage.jsx'))
+const PlatformCreditPricingPage = lazy(() => import('./pages/PlatformCreditPricingPage.jsx'))
 
 function AppRoutes() {
   const [location, setLocation] = useState(() => `${window.location.pathname}${window.location.search}`)
@@ -138,11 +139,12 @@ function AppRoutes() {
   if (pathname === '/denied') {
     return <AccessDeniedPage navigate={navigate} signedIn={Boolean(user)} />
   }
-  if (pathname === '/platform' || pathname === '/platform/schools' || pathname === '/platform/sms' || /^\/platform\/schools\/\d+$/.test(pathname)) {
+  if (pathname === '/platform' || pathname === '/platform/schools' || pathname === '/platform/sms' || pathname === '/platform/billing/pricing' || /^\/platform\/schools\/\d+$/.test(pathname)) {
     if (loading) return <LoadingScreen message="Restoring your secure session…" />
     if (!user) return <PlatformLoginPage navigate={navigate} />
     if (!user.is_superuser) return <AccessDeniedPage navigate={navigate} signedIn />
     if (pathname === '/platform/sms') return <PlatformSMSPage navigate={navigate} />
+    if (pathname === '/platform/billing/pricing') return <PlatformCreditPricingPage navigate={navigate} />
     const detail = pathname.match(/^\/platform\/schools\/(\d+)$/)
     if (detail) return <PlatformSchoolDetailPage schoolId={detail[1]} navigate={navigate} />
     if (pathname === '/platform/schools') return <PlatformSchoolsPage navigate={navigate} />

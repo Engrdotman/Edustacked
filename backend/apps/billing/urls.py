@@ -7,11 +7,21 @@ from .views import (
     ReportCardBillingHistoryView, TransactionHistoryView,
     PlatformCreditPackageListView, PlatformCreditPackageDetailView,
     StaffSeatPurchaseView, StaffSeatCapacityView, PlatformStaffSeatPlanView,
+    CreditPricingView, PublicCreditPricingView, PlatformCreditPricingView, PlatformCreditEligibilityView,
+    PlatformCreditEligibilityRevokeView, PlatformCreditPricingReportView,
+    PlatformCreditPricingExportView,
 )
 
 urlpatterns = [
     path("billing/credits/", BillingOverviewView.as_view(), name="billing-credits"),
+    path("billing/pricing/", CreditPricingView.as_view(), name="billing-credit-pricing"),
+    path("billing/public-pricing/", PublicCreditPricingView.as_view(), name="billing-public-credit-pricing"),
     path("billing/packages/", CreditPackageListView.as_view(), name="billing-packages"),
+    path("platform/billing/pricing/", PlatformCreditPricingView.as_view(), name="platform-credit-pricing"),
+    path("platform/billing/pricing/eligibility/", PlatformCreditEligibilityView.as_view(), name="platform-credit-pricing-eligibility"),
+    path("platform/billing/pricing/eligibility/<int:pk>/revoke/", PlatformCreditEligibilityRevokeView.as_view(), name="platform-credit-pricing-revoke"),
+    path("platform/billing/pricing/report/", PlatformCreditPricingReportView.as_view(), name="platform-credit-pricing-report"),
+    path("platform/billing/pricing/export/", PlatformCreditPricingExportView.as_view(), name="platform-credit-pricing-export"),
     path("platform/billing/packages/", PlatformCreditPackageListView.as_view(), name="platform-credit-packages"),
     path("platform/billing/packages/<int:pk>/", PlatformCreditPackageDetailView.as_view(), name="platform-credit-package-detail"),
     path("platform/billing/staff-seats/", PlatformStaffSeatPlanView.as_view(), name="platform-staff-seat-plan"),

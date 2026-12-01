@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 import time
 from unittest.mock import patch
 
@@ -15,7 +15,10 @@ from apps.report_cards.models import ReportCard, ReportCardRevision
 from apps.results.models import AssessmentPlan, AssessmentResult
 from apps.schools.models import School
 from apps.students.models import Student, StudentEnrollment
-from apps.billing.models import CreditAccount, CreditPackage, CreditPayment, CreditTransaction, ReportCardBilling
+from apps.billing.models import (
+    CreditAccount, CreditPackage, CreditPayment, CreditPricingAuditEvent,
+    CreditTransaction, ReportCardBilling, SchoolCreditPricingEligibility,
+)
 from apps.billing.serializers import CreditPackageSerializer
 from apps.report_cards.tests import ReportCardApiTests
 
@@ -33,10 +36,261 @@ class BillingIntegrationTests(ReportCardApiTests):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         packages = {package["credits"]: package for package in response.data}
         self.assertEqual(set(packages), {100, 300, 500})
-        expected = {100: (3_000_000, "300.00"), 300: (4_500_000, "150.00"), 500: (5_000_000, "100.00")}
+        expected = {100: (3_250_000, "325.00"), 300: (9_000_000, "300.00"), 500: (15_000_000, "300.00")}
         for credits, (total_minor, rate) in expected.items():
             self.assertEqual(packages[credits]["price_minor"], total_minor)
             self.assertEqual(packages[credits]["price_per_credit_naira"], rate)
+
+    def test_public_pricing_endpoint_returns_the_live_tiers_without_sign_in(self):
+        from rest_framework.test import APIClient
+
+        response = APIClient().get("/api/v1/billing/public-pricing/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([row["unit_price_minor"] for row in response.data["tiers"]], [35_000, 32_500, 30_000, 27_500, 25_000])
+        self.assertEqual(response.data["full_session_discount_basis_points"], 300)
+        self.assertEqual(response.data["grandfathered_offer"], {
+            "school_limit": 2, "active_student_limit": 100, "unit_price_minor": 10_000,
+        })
+
+    def test_server_pricing_tier_boundaries_are_in_kobo(self):
+        from apps.billing.pricing import quote_credit_purchase
+
+        expected = {
+            1: 35_000, 50: 35_000, 99: 35_000, 100: 32_500, 299: 32_500,
+            300: 30_000, 599: 30_000, 600: 27_500, 899: 27_500,
+            900: 25_000, 1_500: 25_000,
+        }
+        for credits, expected_unit in expected.items():
+            with self.subTest(credits=credits):
+                quote = quote_credit_purchase(school=self.school, credits=credits)
+                self.assertEqual(quote["unit_price_minor"], expected_unit)
+                self.assertEqual(quote["amount_minor"], credits * expected_unit)
+
+    def test_full_session_discount_requires_all_three_terms_and_minimum_credits(self):
+        from django.core.exceptions import ValidationError
+        from apps.billing.pricing import quote_credit_purchase
+
+        with self.assertRaises(ValidationError):
+            quote_credit_purchase(school=self.school, credits=3, purchase_scope="full_session", academic_session=self.session)
+        Term.objects.create(school=self.school, academic_session=self.session, name="Second Term", sequence=2, start_date=date(2027, 1, 10), end_date=date(2027, 4, 10))
+        Term.objects.create(school=self.school, academic_session=self.session, name="Third Term", sequence=3, start_date=date(2027, 4, 20), end_date=date(2027, 6, 30))
+        with self.assertRaises(ValidationError):
+            quote_credit_purchase(school=self.school, credits=2, purchase_scope="full_session", academic_session=self.session)
+        quote = quote_credit_purchase(school=self.school, credits=3, purchase_scope="full_session", academic_session=self.session)
+        self.assertEqual(quote["active_student_count"], 1)
+        self.assertEqual(quote["required_full_session_credits"], 3)
+        self.assertEqual(quote["session_discount_minor"], 3_150)
+        self.assertEqual(quote["amount_minor"], 101_850)
+
+    def test_grandfathered_rate_is_auditable_and_does_not_stack_discounts(self):
+        from apps.billing.pricing import quote_credit_purchase
+
+        SchoolCreditPricingEligibility.objects.create(
+            school=self.school, category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            reason="Signed historical agreement reviewed.", approved_by=self.admin,
+        )
+        quote = quote_credit_purchase(school=self.school, credits=300, academic_session=self.session, term=self.term)
+        self.assertEqual(quote["pricing_category"], CreditPayment.PricingCategory.GRANDFATHERED)
+        self.assertEqual(quote["eligibility_status"], "available")
+        self.assertEqual(quote["grandfathered_active_student_count"], 1)
+        self.assertEqual(quote["unit_price_minor"], 10_000)
+        self.assertEqual(quote["amount_minor"], 3_000_000)
+        self.assertEqual(quote["volume_discount_minor"], 0)
+        self.assertEqual(quote["session_discount_minor"], 0)
+        self.assertEqual(quote["special_discount_minor"], 7_500_000)
+        self.assertEqual(quote_credit_purchase(school=self.other_school, credits=300)["unit_price_minor"], 30_000)
+
+        Term.objects.create(school=self.school, academic_session=self.session, name="Second Term", sequence=2, start_date=date(2027, 1, 10), end_date=date(2027, 4, 10))
+        Term.objects.create(school=self.school, academic_session=self.session, name="Third Term", sequence=3, start_date=date(2027, 4, 20), end_date=date(2027, 6, 30))
+        full_session = quote_credit_purchase(school=self.school, credits=3, purchase_scope="full_session", academic_session=self.session)
+        self.assertEqual(full_session["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+        self.assertEqual(full_session["eligibility_status"], "termly_purchase_only")
+        self.assertEqual(full_session["session_discount_minor"], 3_150)
+
+    def test_grandfathered_offer_requires_at_most_100_active_students_and_no_prior_payment(self):
+        from django.utils import timezone
+        from apps.billing.pricing import quote_credit_purchase
+
+        SchoolCreditPricingEligibility.objects.create(
+            school=self.school, category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            reason="Approved for the first paid term.", approved_by=self.admin,
+        )
+        Student.objects.bulk_create([
+            Student(school=self.school, admission_number=f"GF-{index:03d}", first_name="Test", last_name="Learner")
+            for index in range(2, 102)
+        ])
+        too_many = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(too_many["eligibility_status"], "student_limit_exceeded")
+        self.assertEqual(too_many["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+
+        Student.objects.filter(school=self.school).exclude(pk=self.student.pk).delete()
+        CreditPayment.objects.create(
+            school=self.school, package_name="Earlier standard purchase", credits=3,
+            amount_minor=105_000, reference="EDU-prior-school-payment", customer_email=self.admin.email,
+            created_by=self.admin, status=CreditPayment.Status.SUCCESS, verified_at=timezone.now(),
+        )
+        prior_payment = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(prior_payment["eligibility_status"], "prior_paid_term")
+        self.assertEqual(prior_payment["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+
+        SchoolCreditPricingEligibility.objects.create(
+            school=self.other_school, category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            reason="Second approved place.", approved_by=self.admin,
+        )
+        third_school = School.objects.create(name="Third Eligible Academy", slug="third-eligible-academy")
+        SchoolCreditPricingEligibility.objects.create(
+            school=third_school, category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            reason="Legacy extra approval must not qualify.", approved_by=self.admin,
+        )
+        third_quote = quote_credit_purchase(school=third_school, credits=3)
+        self.assertEqual(third_quote["eligibility_status"], "no_grandfathered_place")
+        self.assertEqual(third_quote["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+
+    @patch("apps.billing.providers.PaystackProvider.initialize", return_value={"authorization_url": "https://checkout.paystack.com/test"})
+    def test_grandfathered_rate_is_consumed_only_after_verified_success(self, _initialize):
+        from apps.billing.pricing import quote_credit_purchase
+
+        eligibility = SchoolCreditPricingEligibility.objects.create(
+            school=self.school, category=SchoolCreditPricingEligibility.Category.GRANDFATHERED,
+            reason="Approved for the first paid term.", approved_by=self.admin,
+        )
+        started = self.api("post", "/api/v1/billing/purchases/", {
+            "credits": 3, "academic_session": self.session.pk, "term": self.term.pk,
+        })
+        self.assertEqual(started.status_code, status.HTTP_201_CREATED, started.data)
+        payment = CreditPayment.objects.get(reference=started.data["reference"])
+        self.assertEqual(payment.pricing_category, CreditPayment.PricingCategory.GRANDFATHERED)
+        self.assertEqual(payment.amount_minor, 30_000)
+        self.assertEqual(quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)["eligibility_status"], "reserved")
+
+        verified = {"id": 9982, "reference": payment.reference, "status": "success", "amount": payment.amount_minor, "currency": "NGN", "customer": {"email": payment.customer_email}}
+        with patch("apps.billing.views.PaystackProvider.verify", return_value=verified):
+            result = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {})
+        self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)
+        self.assertEqual(result.data["status"], CreditPayment.Status.SUCCESS)
+        self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 23)
+        eligibility.refresh_from_db()
+        self.assertIsNotNone(eligibility.consumed_at)
+        later_term = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(later_term["eligibility_status"], "consumed")
+        self.assertEqual(later_term["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+        self.assertEqual(CreditPricingAuditEvent.objects.filter(eligibility=eligibility, action="grandfathered_benefit_consumed").count(), 1)
+
+    @patch("apps.billing.providers.PaystackProvider.initialize", return_value={"authorization_url": "https://checkout.paystack.com/test"})
+    def test_early_school_rate_is_first_term_only_and_consumed_after_verified_success(self, _initialize):
+        from django.utils import timezone
+        from apps.billing.pricing import quote_credit_purchase
+
+        eligibility = SchoolCreditPricingEligibility.objects.create(
+            school=self.school, category=SchoolCreditPricingEligibility.Category.EARLY_SCHOOL,
+            reason="Approved first-term launch partner.", approved_by=self.admin,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        quote = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(quote["pricing_category"], CreditPayment.PricingCategory.EARLY_SCHOOL)
+        self.assertEqual(quote["amount_minor"], 82_500)
+        self.assertEqual(quote["session_discount_minor"], 0)
+
+        started = self.api("post", "/api/v1/billing/purchases/", {
+            "credits": 3, "academic_session": self.session.pk, "term": self.term.pk,
+        })
+        self.assertEqual(started.status_code, status.HTTP_201_CREATED, started.data)
+        payment = CreditPayment.objects.get(reference=started.data["reference"])
+        self.assertEqual(payment.pricing_eligibility, eligibility)
+        self.assertEqual(payment.pricing_snapshot["unit_price_minor"], 27_500)
+        reserved = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(reserved["eligibility_status"], "reserved")
+
+        verified = {"id": 9981, "reference": payment.reference, "status": "success", "amount": payment.amount_minor, "currency": "NGN", "customer": {"email": payment.customer_email}}
+        with patch("apps.billing.views.PaystackProvider.verify", return_value=verified):
+            result = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {})
+        self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)
+        self.assertEqual(result.data["status"], CreditPayment.Status.SUCCESS)
+        self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 23)
+        eligibility.refresh_from_db()
+        self.assertIsNotNone(eligibility.consumed_at)
+        standard = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(standard["pricing_category"], CreditPayment.PricingCategory.STANDARD)
+        self.assertEqual(standard["unit_price_minor"], 35_000)
+        self.assertEqual(CreditPricingAuditEvent.objects.filter(eligibility=eligibility, action="early_school_benefit_consumed").count(), 1)
+
+    @patch("apps.billing.providers.PaystackProvider.initialize", return_value={"authorization_url": "https://checkout.paystack.com/test"})
+    def test_failed_early_school_checkout_does_not_consume_the_benefit(self, _initialize):
+        from django.utils import timezone
+        from apps.billing.pricing import quote_credit_purchase
+
+        eligibility = SchoolCreditPricingEligibility.objects.create(
+            school=self.school, category=SchoolCreditPricingEligibility.Category.EARLY_SCHOOL,
+            reason="Approved first-term launch partner.", approved_by=self.admin,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        started = self.api("post", "/api/v1/billing/purchases/", {
+            "credits": 3, "academic_session": self.session.pk, "term": self.term.pk,
+        })
+        payment = CreditPayment.objects.get(reference=started.data["reference"])
+        with patch("apps.billing.views.PaystackProvider.verify", return_value={"reference": payment.reference, "status": "failed"}):
+            result = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {})
+        self.assertEqual(result.data["status"], CreditPayment.Status.FAILED)
+        eligibility.refresh_from_db()
+        self.assertIsNone(eligibility.consumed_at)
+        quote = quote_credit_purchase(school=self.school, credits=3, academic_session=self.session, term=self.term)
+        self.assertEqual(quote["pricing_category"], CreditPayment.PricingCategory.EARLY_SCHOOL)
+        self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 20)
+
+    def test_platform_owner_can_update_prices_approve_special_rates_and_export_report(self):
+        denied = self.api("get", "/api/v1/platform/billing/pricing/")
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        platform_owner = get_user_model().objects.create_user(
+            username="credit-pricing-owner", email="pricing-owner@example.test", password="test-password",
+            is_superuser=True,
+        )
+        self.client.force_authenticate(platform_owner)
+        tiers = [
+            {"min_credits": 1, "max_credits": 99, "unit_price_minor": 36_000},
+            {"min_credits": 100, "max_credits": 299, "unit_price_minor": 32_500},
+            {"min_credits": 300, "max_credits": 599, "unit_price_minor": 30_000},
+            {"min_credits": 600, "max_credits": 899, "unit_price_minor": 27_500},
+            {"min_credits": 900, "max_credits": None, "unit_price_minor": 25_000},
+        ]
+        changed = self.client.patch("/api/v1/platform/billing/pricing/", {
+            "full_session_discount_basis_points": 300, "tiers": tiers,
+            "reason": "Reviewed updated operating costs.",
+        }, format="json")
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.data)
+        self.assertEqual(changed.data["tiers"][0]["unit_price_minor"], 36_000)
+
+        approval = self.client.post("/api/v1/platform/billing/pricing/eligibility/", {
+            "school": self.school.pk, "category": "grandfathered",
+            "reason": "Signed historical agreement verified against archive.",
+        }, format="json")
+        self.assertEqual(approval.status_code, status.HTTP_201_CREATED, approval.data)
+        second_place = self.client.post("/api/v1/platform/billing/pricing/eligibility/", {
+            "school": self.other_school.pk, "category": "grandfathered",
+            "reason": "Second eligible school reviewed.",
+        }, format="json")
+        self.assertEqual(second_place.status_code, status.HTTP_201_CREATED, second_place.data)
+        third_school = School.objects.create(name="Third Academy", slug="third-academy")
+        third_place = self.client.post("/api/v1/platform/billing/pricing/eligibility/", {
+            "school": third_school.pk, "category": "grandfathered",
+            "reason": "This should exceed the two-school limit.",
+        }, format="json")
+        self.assertEqual(third_place.status_code, status.HTTP_400_BAD_REQUEST)
+        settings = self.client.get("/api/v1/platform/billing/pricing/")
+        self.assertEqual(settings.data["grandfathered_slots_used"], 2)
+        duplicate = self.client.post("/api/v1/platform/billing/pricing/eligibility/", {
+            "school": self.school.pk, "category": "early_school", "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "Conflicting active rate.",
+        }, format="json")
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertGreaterEqual(CreditPricingAuditEvent.objects.count(), 2)
+
+        report = self.client.get("/api/v1/platform/billing/pricing/report/")
+        self.assertEqual(report.status_code, status.HTTP_200_OK, report.data)
+        self.assertIn("unused_balance_note", report.data)
+        export = self.client.get("/api/v1/platform/billing/pricing/export/")
+        self.assertEqual(export.status_code, status.HTTP_200_OK)
+        self.assertIn("text/csv", export["Content-Type"])
 
     def test_first_finalization_charges_once_and_reprint_does_not(self):
         account = CreditAccount.objects.get(school=self.school)
@@ -140,14 +394,17 @@ class BillingIntegrationTests(ReportCardApiTests):
         self.assertEqual(package_details["price_per_credit_naira"], "250.00")
         started = self.api("post", "/api/v1/billing/purchases/", {"package": package.pk, "amount": 1, "credits": 999})
         self.assertEqual(started.status_code, status.HTTP_201_CREATED, started.data)
-        self.assertEqual(started.data["amount_minor"], 125000)
+        self.assertEqual(started.data["amount_minor"], 175000)
         self.assertEqual(started.data["credits"], 5)
+        self.assertEqual(_initialize.call_args.kwargs["amount_minor"], 175000)
         payment = CreditPayment.objects.get(reference=started.data["reference"])
+        self.assertEqual(payment.pricing_snapshot["unit_price_minor"], 35_000)
+        self.assertEqual(payment.pricing_snapshot["amount_minor"], 175_000)
         pending_status = self.api("get", f"/api/v1/billing/payments/{payment.reference}/")
         self.assertEqual(pending_status.status_code, status.HTTP_200_OK)
         self.assertEqual(pending_status.data["status"], CreditPayment.Status.PENDING)
         self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 20)
-        verified = {"id": 12345, "reference": payment.reference, "status": "success", "amount": 125000, "currency": "NGN", "customer": {"email": payment.customer_email}}
+        verified = {"id": 12345, "reference": payment.reference, "status": "success", "amount": 175000, "currency": "NGN", "customer": {"email": payment.customer_email}}
         with patch("apps.billing.views.PaystackProvider.verify", return_value=verified) as verify:
             result = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {})
             self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)

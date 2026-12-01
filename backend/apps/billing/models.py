@@ -6,6 +6,84 @@ from django.db.models import Q
 from apps.schools.models import School
 
 
+class CreditPricingTier(models.Model):
+    min_credits = models.PositiveIntegerField()
+    max_credits = models.PositiveIntegerField(null=True, blank=True)
+    unit_price_minor = models.PositiveBigIntegerField(help_text="Price per credit in kobo.")
+    display_order = models.PositiveSmallIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("min_credits",)
+        constraints = [
+            models.UniqueConstraint(fields=("min_credits",), name="credit_pricing_tier_min_uniq"),
+            models.CheckConstraint(condition=Q(unit_price_minor__gt=0), name="credit_pricing_tier_positive_price"),
+            models.CheckConstraint(condition=Q(max_credits__isnull=True) | Q(max_credits__gte=models.F("min_credits")), name="credit_pricing_tier_bounds_valid"),
+        ]
+
+
+class CreditPricingSettings(models.Model):
+    full_session_discount_basis_points = models.PositiveSmallIntegerField(default=300)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(full_session_discount_basis_points__lte=10000), name="credit_session_discount_bps_valid")]
+
+    @classmethod
+    def current(cls):
+        settings_row, _ = cls.objects.get_or_create(pk=1)
+        return settings_row
+
+
+class SchoolCreditPricingEligibility(models.Model):
+    class Category(models.TextChoices):
+        GRANDFATHERED = "grandfathered", "Grandfathered ₦100 rate"
+        EARLY_SCHOOL = "early_school", "Early-school first-term rate"
+
+    school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="credit_pricing_eligibilities")
+    category = models.CharField(max_length=20, choices=Category.choices)
+    is_active = models.BooleanField(default=True)
+    reason = models.TextField()
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="credit_pricing_approvals")
+    approved_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="credit_pricing_revocations")
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-approved_at", "-id")
+        constraints = [
+            models.UniqueConstraint(fields=("school",), condition=Q(is_active=True), name="school_active_credit_eligibility_uniq"),
+            models.CheckConstraint(condition=Q(category__in=("grandfathered", "early_school")), name="credit_eligibility_category_valid"),
+        ]
+
+
+class CreditPricingAuditEvent(models.Model):
+    action = models.CharField(max_length=40)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="credit_pricing_audit_events")
+    school = models.ForeignKey(School, null=True, blank=True, on_delete=models.PROTECT, related_name="credit_pricing_audit_events")
+    eligibility = models.ForeignKey(SchoolCreditPricingEligibility, null=True, blank=True, on_delete=models.PROTECT, related_name="audit_events")
+    payment = models.ForeignKey("billing.CreditPayment", null=True, blank=True, on_delete=models.PROTECT, related_name="pricing_audit_events")
+    reason = models.TextField(blank=True)
+    before_snapshot = models.JSONField(default=dict, blank=True)
+    after_snapshot = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Credit-pricing audit events are immutable.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Credit-pricing audit events cannot be deleted.")
+
+
 class CreditAccount(models.Model):
     school = models.OneToOneField(School, on_delete=models.CASCADE, related_name="credit_account")
     balance = models.PositiveIntegerField(default=0)
@@ -60,6 +138,16 @@ class CreditPayment(models.Model):
         FAILED = "failed", "Failed"
         REVERSED = "reversed", "Reversed / under review"
 
+    class PricingCategory(models.TextChoices):
+        LEGACY = "legacy", "Legacy package price"
+        STANDARD = "standard", "Standard volume price"
+        GRANDFATHERED = "grandfathered", "Grandfathered school rate"
+        EARLY_SCHOOL = "early_school", "Early-school partner rate"
+
+    class PurchaseScope(models.TextChoices):
+        TERM = "term", "Termly purchase"
+        FULL_SESSION = "full_session", "Three-term session purchase"
+
     school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="credit_payments")
     product_type = models.CharField(max_length=16, choices=ProductType.choices, default=ProductType.REPORT_CARD_CREDITS)
     seat_count = models.PositiveSmallIntegerField(default=0)
@@ -67,6 +155,18 @@ class CreditPayment(models.Model):
     package_name = models.CharField(max_length=100)
     credits = models.PositiveIntegerField()
     amount_minor = models.PositiveBigIntegerField()
+    base_amount_minor = models.PositiveBigIntegerField(default=0)
+    gross_amount_minor = models.PositiveBigIntegerField(default=0)
+    unit_price_minor = models.PositiveBigIntegerField(default=0)
+    volume_discount_minor = models.PositiveBigIntegerField(default=0)
+    special_discount_minor = models.PositiveBigIntegerField(default=0)
+    session_discount_minor = models.PositiveBigIntegerField(default=0)
+    pricing_category = models.CharField(max_length=20, choices=PricingCategory.choices, default=PricingCategory.LEGACY)
+    purchase_scope = models.CharField(max_length=20, choices=PurchaseScope.choices, default=PurchaseScope.TERM)
+    academic_session = models.ForeignKey("academics.AcademicSession", null=True, blank=True, on_delete=models.PROTECT, related_name="credit_payments")
+    term = models.ForeignKey("academics.Term", null=True, blank=True, on_delete=models.PROTECT, related_name="credit_payments")
+    pricing_eligibility = models.ForeignKey(SchoolCreditPricingEligibility, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    pricing_snapshot = models.JSONField(default=dict, blank=True)
     currency = models.CharField(max_length=3, default="NGN")
     provider = models.CharField(max_length=30, default="paystack")
     reference = models.CharField(max_length=100, unique=True)

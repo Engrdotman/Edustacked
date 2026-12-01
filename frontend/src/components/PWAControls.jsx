@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 export default function PWAControls() {
   const [online, setOnline] = useState(() => navigator.onLine)
   const [installPrompt, setInstallPrompt] = useState(null)
+  const [installPromptDismissed, setInstallPromptDismissed] = useState(false)
   const [installed, setInstalled] = useState(() => (
     window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true
   ))
@@ -11,6 +12,7 @@ export default function PWAControls() {
     const updateOnline = () => setOnline(navigator.onLine)
     const captureInstall = (event) => {
       event.preventDefault()
+      setInstallPromptDismissed(false)
       setInstallPrompt(event)
     }
     const markInstalled = () => {
@@ -39,7 +41,7 @@ export default function PWAControls() {
     setInstallPrompt(null)
   }
 
-  if (online && (installed || !installPrompt)) return null
+  if (online && (installed || !installPrompt || installPromptDismissed)) return null
   return (
     <aside className={`pwa-status-banner${online ? ' pwa-status-install' : ''}`} role={online ? 'region' : 'status'} aria-live="polite">
       <div>
@@ -48,7 +50,7 @@ export default function PWAControls() {
           ? 'Add the workspace to this device for quick access.'
           : 'Previously prepared attendance registers can be marked and saved on this device, then synced when you reconnect. Other live school records need internet. Offline CBT runs through your school’s local CBT server.'}</span>
       </div>
-      {installPrompt && <button type="button" className="secondary-button" onClick={installApp}>Install app</button>}
+      {installPrompt && <div className="pwa-banner-actions"><button type="button" className="secondary-button" onClick={installApp}>Install app</button><button type="button" className="pwa-dismiss-button" onClick={() => setInstallPromptDismissed(true)}>Cancel</button></div>}
     </aside>
   )
 }
