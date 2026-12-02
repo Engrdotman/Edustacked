@@ -42,7 +42,7 @@ const privacySections = [
   {
     heading: '5. Service providers and sharing',
     paragraphs: [
-      'Information may be processed by service providers that help host and deliver EDUstacked. The current deployment uses Netlify for the web interface and Railway for the backend and database. SendGrid may deliver verification, password setup, and staff invitation email. When a school starts a payment, the selected provider may be Flutterwave, Bachs, or Paystack and receives the information needed to complete and verify that transaction.',
+      'Information may be processed by service providers that help host and deliver EDUstacked. The current deployment uses Netlify for the web interface and Railway for the backend and database. Resend may deliver verification, password setup, and staff invitation email. When a school starts a payment, the selected provider may be Flutterwave, Bachs, or Paystack and receives the information needed to complete and verify that transaction.',
       'Those providers handle information under their own terms and privacy notices. Their processing locations, international-transfer safeguards, and current contractual arrangements must be confirmed and listed before this draft is published as the final notice. EDUstacked does not sell student records.',
     ],
   },

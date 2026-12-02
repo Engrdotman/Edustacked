@@ -270,13 +270,8 @@ CSRF_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax").strip().capitalize()
 AUTH_REFRESH_COOKIE_MAX_AGE = int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "7")) * 24 * 60 * 60
 
-SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "").strip()
+# Django's built-in SMTP backend connects directly to Resend; no provider SDK is needed.
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-SENDGRID_SANDBOX_MODE = os.getenv("SENDGRID_SANDBOX_MODE", "false").lower() in {"1", "true", "yes"}
-SENDGRID_VERIFICATION_TEMPLATE_ID = os.getenv("SENDGRID_VERIFICATION_TEMPLATE_ID", "").strip()
-SENDGRID_PASSWORD_SETUP_TEMPLATE_ID = os.getenv("SENDGRID_PASSWORD_SETUP_TEMPLATE_ID", "").strip()
-SENDGRID_PASSWORD_RESET_TEMPLATE_ID = os.getenv("SENDGRID_PASSWORD_RESET_TEMPLATE_ID", "").strip()
-SENDGRID_SCHOOL_SIGNUP_NOTIFICATION_TEMPLATE_ID = os.getenv("SENDGRID_SCHOOL_SIGNUP_NOTIFICATION_TEMPLATE_ID", "").strip()
 PLATFORM_SIGNUP_NOTIFICATION_EMAIL = os.getenv(
     "PLATFORM_SIGNUP_NOTIFICATION_EMAIL", "edustackedng@gmail.com"
 ).strip()
@@ -284,32 +279,38 @@ PLATFORM_DEMO_REQUEST_NOTIFICATION_EMAIL = os.getenv(
     "PLATFORM_DEMO_REQUEST_NOTIFICATION_EMAIL",
     PLATFORM_SIGNUP_NOTIFICATION_EMAIL or "edustackedng@gmail.com",
 ).strip()
-SENDGRID_DEMO_REQUEST_NOTIFICATION_TEMPLATE_ID = os.getenv(
-    "SENDGRID_DEMO_REQUEST_NOTIFICATION_TEMPLATE_ID", ""
-).strip()
 EMAIL_BACKEND = os.getenv(
     "EMAIL_BACKEND",
     "django.core.mail.backends.console.EmailBackend"
     if DEBUG
-    else "apps.core.sendgrid_backend.SendgridBackend",
+    else "django.core.mail.backends.smtp.EmailBackend",
 ).strip()
-# Accept the earlier documented module path and map it to our in-project backend.
-if EMAIL_BACKEND == "sendgrid_backend.SendgridBackend":
-    EMAIL_BACKEND = "apps.core.sendgrid_backend.SendgridBackend"
+# Treat an old deployment backend setting as a request to use Resend SMTP.
+if EMAIL_BACKEND in {
+    "apps.core.sendgrid_backend.SendgridBackend",
+    "sendgrid_backend.SendgridBackend",
+}:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "25"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "EDUstacked <edustackedng@gmail.com>")
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "false").lower() in {"1", "true", "yes"}
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.resend.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "resend")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", os.getenv("RESEND_API_KEY", ""))
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    "EDUstacked <onboarding@resend.dev>" if DEBUG else "",
+).strip()
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() in {"1", "true", "yes"}
 EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "false").lower() in {"1", "true", "yes"}
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise ImproperlyConfigured("Choose either EMAIL_USE_TLS or EMAIL_USE_SSL, not both.")
-if EMAIL_BACKEND == "apps.core.sendgrid_backend.SendgridBackend" and not SENDGRID_API_KEY:
-    raise ImproperlyConfigured("SENDGRID_API_KEY must be configured when using the SendGrid email backend.")
-if not DEBUG and EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend" and not EMAIL_HOST_USER:
-    raise ImproperlyConfigured("EMAIL_HOST_USER must be configured in production (non-DEBUG) mode.")
+if not DEBUG and EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend":
+    if not EMAIL_HOST_USER:
+        raise ImproperlyConfigured("EMAIL_HOST_USER must be configured in production mode.")
+    if not EMAIL_HOST_PASSWORD:
+        raise ImproperlyConfigured("RESEND_API_KEY (or EMAIL_HOST_PASSWORD) must be configured for Resend SMTP.")
+    if not DEFAULT_FROM_EMAIL:
+        raise ImproperlyConfigured("DEFAULT_FROM_EMAIL must use a sender address on a verified Resend domain.")
 PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "3600"))
 EMAIL_VERIFICATION_TIMEOUT = int(os.getenv("EMAIL_VERIFICATION_TIMEOUT", "86400"))
 FRONTEND_BASE_URL = os.getenv(

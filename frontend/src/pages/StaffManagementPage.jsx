@@ -161,7 +161,7 @@ export default function StaffManagementPage({ navigate }) {
         ? `School access is now linked to the existing account for ${membership.email}.`
         : `School login access has been created for ${membership.email}.`)
       if (deliveryStates.includes('local_only')) {
-        setError('The account was created, but this server captures email locally and does not send to Gmail. Configure SendGrid or SMTP in the live backend, then retry the invitation.')
+        setError('The account was created, but this server captures email locally and does not send to Gmail. Configure Resend SMTP in the live backend, then retry the invitation.')
       } else if (deliveryStates.includes('failed')) {
         setError('The account was created, but the email provider did not accept every setup message. Check the backend email logs and provider activity, then retry the invitation.')
       } else if (deliveryStates.includes('accepted')) {
@@ -178,7 +178,7 @@ export default function StaffManagementPage({ navigate }) {
       const result = await apiRequest(`schools/${selectedSchool.school_id}/memberships/${membershipId}/resend-invitation/`, { method: 'POST', body: {} })
       const states = Object.values(result.invitation_email_delivery || {})
       await reload()
-      if (states.includes('local_only')) setError('This environment still uses local-only email. Set the SendGrid or SMTP backend on Railway before retrying.')
+      if (states.includes('local_only')) setError('This environment still uses local-only email. Configure Resend SMTP on the backend before retrying.')
       else if (states.includes('failed')) setError('The provider still rejected the message. Check its backend logs and delivery activity.')
       else { setInviteRetryId((current) => current === membershipId ? null : current); setMessage('The provider accepted the staff setup email. Ask the recipient to check their Inbox and Spam folder.') }
     } catch (e) { setError(e.message || 'Could not resend the staff invitation.') }

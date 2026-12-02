@@ -1,19 +1,69 @@
-"""Password setup/reset delivery without writing credentials or tokens to logs."""
+"""Formatted account and platform emails delivered through Django's email backend."""
+
+from datetime import timedelta
+from hashlib import sha256
+from html import escape
+from urllib.parse import urlencode
+import logging
+import secrets
 
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
-from django.core.mail import EmailMessage, send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
-from datetime import timedelta
-from hashlib import sha256
-from urllib.parse import urlencode
-import secrets
-import logging
-
 
 logger = logging.getLogger(__name__)
+
+
+def _send_formatted_email(subject, text_body, recipient, *, action_url="", action_label="", fail_silently=True):
+    """Send a plain-text fallback and a compact, readable branded HTML email."""
+    html_body = escape(text_body).replace("\n", "<br>\n")
+    action = ""
+    if action_url:
+        safe_url = escape(action_url, quote=True)
+        visible_url = escape(action_url)
+        html_body = html_body.replace(
+            visible_url,
+            f'<a href="{safe_url}" style="color:#087f8c;overflow-wrap:anywhere">{visible_url}</a>',
+        )
+        action = (
+            '<p style="margin:28px 0;text-align:center">'
+            f'<a href="{safe_url}" style="display:inline-block;padding:13px 24px;'
+            'border-radius:7px;background:#174a43;color:#fff;font-weight:700;'
+            'text-decoration:none">'
+            f'{escape(action_label or "Continue", quote=True)}</a></p>'
+        )
+
+    html_message = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+        '<body style="margin:0;padding:28px 12px;background:#f3f6f5;'
+        'font-family:Arial,Helvetica,sans-serif;color:#24333a">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'
+        '<tr><td align="center"><table role="presentation" width="600" '
+        'cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;'
+        'background:#fff;border:1px solid #e2e9e6;border-radius:12px;overflow:hidden">'
+        '<tr><td style="padding:22px 28px;background:#174a43;color:#fff;'
+        'font-size:20px;font-weight:700">EDUstacked</td></tr>'
+        '<tr><td style="padding:30px 28px;font-size:15px;line-height:1.75">'
+        f'<h1 style="margin:0 0 18px;color:#172b35;font-size:22px;line-height:1.3">'
+        f'{escape(subject, quote=True)}</h1><div>{html_body}</div>{action}'
+        '<p style="margin:30px 0 0;color:#718078;font-size:12px">'
+        'If you did not expect this email, you can ignore it.</p></td></tr>'
+        '<tr><td style="padding:16px 28px;background:#f8faf9;color:#718078;'
+        'font-size:12px;text-align:center">EDUstacked · School management, made clearer</td>'
+        '</tr></table></td></tr></table></body></html>'
+    )
+    message = EmailMultiAlternatives(
+        subject=subject,
+        body=text_body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[recipient],
+    )
+    message.attach_alternative(html_message, "text/html")
+    return message.send(fail_silently=fail_silently)
 
 
 def _send_password_action_email(user, *, action, school_name="", fail_silently=True):
@@ -25,71 +75,17 @@ def _send_password_action_email(user, *, action, school_name="", fail_silently=T
     )
     is_reset = action == "reset"
     subject = "Reset your EDUstacked password" if is_reset else "Set up your EDUstacked account"
-    if is_reset:
-        # Prefer the reset-specific template. Keep the older shared setting as a
-        # fallback so existing deployments continue to send password emails.
-        template_id = (
-            getattr(settings, "SENDGRID_PASSWORD_RESET_TEMPLATE_ID", "")
-            or getattr(settings, "SENDGRID_PASSWORD_SETUP_TEMPLATE_ID", "")
-        )
-    else:
-        template_id = getattr(settings, "SENDGRID_PASSWORD_SETUP_TEMPLATE_ID", "")
-    sendgrid_backend = settings.EMAIL_BACKEND.endswith("SendgridBackend")
-    if is_reset and sendgrid_backend and not template_id:
-        timeout_minutes = max(1, (int(settings.PASSWORD_RESET_TIMEOUT) + 59) // 60)
-        message = EmailMessage(
-            subject,
-            f"Use this secure link to reset your EDUstacked password. It expires in {timeout_minutes} minutes.\n\n{reset_url}\n",
-            settings.DEFAULT_FROM_EMAIL,
-            [user.email],
-        )
-        message.disable_click_tracking = True
-        return message.send(fail_silently=fail_silently)
-    if template_id and sendgrid_backend:
-        message = EmailMessage(subject, "Use the secure link to set your password.", settings.DEFAULT_FROM_EMAIL, [user.email])
-        message.dynamic_template_id = template_id
-        timeout_minutes = max(1, (int(settings.PASSWORD_RESET_TIMEOUT) + 59) // 60)
-        if timeout_minutes % 60 == 0:
-            timeout_hours = timeout_minutes // 60
-            expiry_time = f"{timeout_hours} hour" + ("s" if timeout_hours != 1 else "")
-        else:
-            expiry_time = f"{timeout_minutes} minutes"
-        user_name = user.get_full_name().strip() or user.email
-        message.dynamic_template_data = {
-            # Variables used by the password reset Dynamic Template.
-            "user_name": user_name,
-            "reset_link": reset_url,
-            "expiry_time": expiry_time,
-            # Keep the original key for existing SendGrid templates; new templates
-            # should use password_reset_url (or action_url) for their CTA link.
-            "password_setup_url": reset_url,
-            "password_reset_url": reset_url,
-            "reset_password_url": reset_url,
-            "action_url": reset_url,
-            "email_purpose": "password_reset" if is_reset else "password_setup",
-            "action_heading": "Set a new password" if is_reset else "Set up your password",
-            "action_message": (
-                "We received a request to reset your EDUstacked password."
-                if is_reset else "Set a password to finish setting up your EDUstacked account."
-            ),
-            "action_button": "Set new password" if is_reset else "Set up account",
-            "first_name": user.first_name,
-            "full_name": user_name,
-            "school_name": school_name,
-        }
-        message.disable_click_tracking = is_reset
-        return message.send(fail_silently=fail_silently)
-    return send_mail(
-        subject=subject,
-        message=(
-            ("Use this secure link to reset your EDUstacked password. " if is_reset else "Use this secure link to set up your EDUstacked password. ")
-            +
-            f"The link expires after {settings.PASSWORD_RESET_TIMEOUT // 60} minutes:\n\n"
-            f"{reset_url}\n"
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[user.email],
-        fail_silently=fail_silently,
+    timeout_minutes = max(1, (int(settings.PASSWORD_RESET_TIMEOUT) + 59) // 60)
+    verb = "reset" if is_reset else "set up"
+    button_label = "Reset password" if is_reset else "Set up account"
+    body = (
+        f"Use this secure link to {verb} your EDUstacked password. "
+        f"The link expires after {timeout_minutes} minutes:\n\n"
+        f"{reset_url}\n"
+    )
+    return _send_formatted_email(
+        subject, body, user.email, action_url=reset_url,
+        action_label=button_label, fail_silently=fail_silently,
     )
 
 
@@ -122,23 +118,16 @@ def send_email_verification(user, selector, secret, *, school_name="", fail_sile
         f"{settings.FRONTEND_BASE_URL}/verify-email?selector={selector}&token={secret}"
     )
     subject = "Verify your EDUstacked email address"
+    expiry_hours = max(1, getattr(settings, "EMAIL_VERIFICATION_TIMEOUT", 86400) // 3600)
     body = (
         "Verify your email address to activate access to your school workspace. "
-        f"This one-time link expires after {getattr(settings, 'EMAIL_VERIFICATION_TIMEOUT', 86400) // 3600} hours:\n\n"
+        f"This one-time link expires after {expiry_hours} hours:\n\n"
         f"{verification_url}\n"
     )
-    template_id = getattr(settings, "SENDGRID_VERIFICATION_TEMPLATE_ID", "")
-    if template_id and settings.EMAIL_BACKEND.endswith("SendgridBackend"):
-        message = EmailMessage(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email])
-        message.dynamic_template_id = template_id
-        message.dynamic_template_data = {
-            "verification_url": verification_url,
-            "first_name": user.first_name,
-            "full_name": user.get_full_name().strip() or user.email,
-            "school_name": school_name,
-        }
-        return message.send(fail_silently=fail_silently)
-    return send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=fail_silently)
+    return _send_formatted_email(
+        subject, body, user.email, action_url=verification_url,
+        action_label="Verify email address", fail_silently=fail_silently,
+    )
 
 
 def send_school_signup_notification(school, owner):
@@ -163,27 +152,11 @@ def send_school_signup_notification(school, owner):
         f"Registered at: {school.created_at.isoformat()}\n\n"
         f"Review registrations: {review_url}\n"
     )
-    template_id = getattr(settings, "SENDGRID_SCHOOL_SIGNUP_NOTIFICATION_TEMPLATE_ID", "")
     try:
-        if template_id and settings.EMAIL_BACKEND.endswith("SendgridBackend"):
-            message = EmailMessage(subject, body, settings.DEFAULT_FROM_EMAIL, [recipient])
-            message.dynamic_template_id = template_id
-            message.dynamic_template_data = {
-                "school_name": school.name,
-                "administrator_name": admin_name,
-                "administrator_email": owner.email,
-                "school_email": school.contact_email or "",
-                "school_phone": school.contact_phone or "",
-                "school_type": school.get_school_type_display(),
-                "country": school.country,
-                "state": school.state,
-                "local_government_area": school.local_government_area,
-                "verification_status": school.get_verification_status_display(),
-                "registered_at": school.created_at.isoformat(),
-                "review_url": review_url,
-            }
-            return message.send(fail_silently=False)
-        return send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [recipient], fail_silently=False)
+        return _send_formatted_email(
+            subject, body, recipient, action_url=review_url,
+            action_label="Review school registrations", fail_silently=False,
+        )
     except Exception:
         # Signup has already committed; a provider outage must not make the new
         # owner think registration failed. Keep the delivery failure observable.
@@ -210,26 +183,8 @@ def send_demo_request_notification(demo_request):
         f"Request details:\n{request_message}\n\n"
         f"Received: {demo_request.created_at.isoformat()}\n"
     )
-    template_id = getattr(settings, "SENDGRID_DEMO_REQUEST_NOTIFICATION_TEMPLATE_ID", "")
     try:
-        if template_id and settings.EMAIL_BACKEND.endswith("SendgridBackend"):
-            message = EmailMessage(subject, body, settings.DEFAULT_FROM_EMAIL, [recipient])
-            message.dynamic_template_id = template_id
-            message.dynamic_template_data = {
-                "request_id": demo_request.pk,
-                "school_name": demo_request.school_name,
-                "administrator_name": demo_request.administrator_name,
-                "requester_email": demo_request.email,
-                "phone_number": demo_request.phone_number,
-                "request_message": request_message,
-                "received_at": demo_request.created_at.isoformat(),
-                "support_email": settings.DEFAULT_FROM_EMAIL,
-            }
-            sent = message.send(fail_silently=False)
-        else:
-            sent = send_mail(
-                subject, body, settings.DEFAULT_FROM_EMAIL, [recipient], fail_silently=False
-            )
+        sent = _send_formatted_email(subject, body, recipient, fail_silently=False)
     except Exception:
         logger.exception("Platform demo request notification delivery failed.")
         return "failed"

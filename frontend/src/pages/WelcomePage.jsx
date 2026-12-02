@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import BrandMark from '../components/BrandMark.jsx'
-import { apiRequest, requestSchoolDemo } from '../services/api.js'
+import { requestSchoolDemo } from '../services/api.js'
 import { companyContent, faqs, getStartedSteps, productFeatures, productScreens } from '../companyContent.js'
 
 function PreviewWindow({ kind = 'dashboard', compact = false }) {
@@ -29,8 +29,6 @@ function PreviewWindow({ kind = 'dashboard', compact = false }) {
     <span className="preview-disclaimer">Illustrative interface preview · Sample data only</span>
   </div>
 }
-
-const formatNaira = (minor) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 2 }).format(Number(minor || 0) / 100)
 
 function DemoForm({ interest, onInterestChange }) {
   const [values, setValues] = useState({ administrator_name: '', school_name: '', email: '', phone_number: '', message: '' })
@@ -78,8 +76,6 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
   const [contactInterest, setContactInterest] = useState('demo')
   const [showAllFeatures, setShowAllFeatures] = useState(false)
   const [showAllSteps, setShowAllSteps] = useState(false)
-  const [creditPricing, setCreditPricing] = useState(null)
-  const [creditPricingError, setCreditPricingError] = useState(false)
   const heroSlides = [
     { type: 'dashboard', label: 'School dashboard', title: 'See your workspace' },
     { type: 'image', label: 'Campus life', title: 'Students learning', image: '/images/sunny-hillside-school-campus.webp', thumbnail: '/images/sunny-hillside-school-campus-thumb.webp', alt: 'Students studying together on a sunny school campus in Nigeria' },
@@ -89,7 +85,7 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
   ]
   const visibleFeatures = showAllFeatures ? productFeatures : productFeatures.slice(0, 4)
   const visibleSteps = showAllSteps ? getStartedSteps : getStartedSteps.slice(0, 4)
-  const navItems = [['About Us', '#about'], ['Our Inspiration', '#inspiration'], ['Features', '#features'], ['Pricing', '#pricing'], ['Offline CBT', '#offline-cbt'], ['How It Works', '#how-it-works'], ['Contact', '#contact']]
+  const navItems = [['About Us', '#about'], ['Our Inspiration', '#inspiration'], ['Features', '#features'], ['Offline CBT', '#offline-cbt'], ['How It Works', '#how-it-works'], ['Contact', '#contact']]
   function goTo(id) { setMenuOpen(false); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
 
   useEffect(() => {
@@ -98,13 +94,6 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
     return () => window.clearInterval(timer)
   }, [heroHovered, heroFocused, heroSlides.length])
 
-  useEffect(() => {
-    let active = true
-    apiRequest('billing/public-pricing/')
-      .then((result) => { if (active) setCreditPricing(result) })
-      .catch(() => { if (active) setCreditPricingError(true) })
-    return () => { active = false }
-  }, [])
 
   useEffect(() => {
     const sections = document.querySelectorAll('.company-section, .company-trust-strip, .company-onboarding-promo, .company-hero-copy, .company-hero-visual')
@@ -162,7 +151,6 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
     <section id="explore" className="company-section company-explore"><div className="company-section-heading"><div><p className="company-kicker">TAKE A CLOSER LOOK</p><h2>Explore the Platform</h2><p>Choose a workspace to see an illustrative preview. These interface illustrations use sample data; they are not screenshots from a live school account.</p></div><span className="preview-legend">Illustrative interface previews</span></div>
       <div className="product-tour"><div className="product-tour-tabs" role="tablist" aria-label="Product interface previews">{productScreens.map((screen) => <button key={screen.key} type="button" role="tab" aria-selected={screen.key === activeScreen.key} onClick={() => setActiveScreen(screen)}>{screen.title}</button>)}</div><div className="product-tour-detail" role="tabpanel"><div className="product-tour-caption"><span>PRODUCT PREVIEW</span><h3>{activeScreen.title}</h3><p>{activeScreen.description}</p></div><PreviewWindow key={activeScreen.key} kind={activeScreen.kind} compact /></div></div>
     </section>
-    <section id="pricing" className="company-section company-pricing" aria-labelledby="company-pricing-title"><div className="company-section-heading"><div><p className="company-kicker">REPORT-CARD CREDITS</p><h2 id="company-pricing-title">Simple, visible pricing.</h2><p>Choose termly or full-session coverage. The rates below come from the same settings used for school checkout.</p></div></div><div className="company-pricing-layout"><div className="company-pricing-main"><div className="company-pricing-tiers" aria-live="polite">{creditPricing?.tiers?.length ? creditPricing.tiers.map((tier) => <article className="company-pricing-tier" key={tier.id}><span>{Number(tier.min_credits).toLocaleString()}{tier.max_credits == null ? '+' : `–${Number(tier.max_credits).toLocaleString()}`} credits</span><strong>{formatNaira(tier.unit_price_minor)}</strong><small>per report-card credit</small></article>) : <p className="company-pricing-loading" role="status">{creditPricingError ? 'Current rates will appear in the school billing area before payment.' : 'Loading current rates…'}</p>}</div><p className="company-pricing-note">One credit is used for a student’s first finalized report card in a school, academic session, and term.{creditPricing?.full_session_discount_basis_points > 0 ? ` A ${Number(creditPricing.full_session_discount_basis_points) / 100}% full-session discount may apply when the purchase covers the session’s three terms.` : ''} Exact checkout totals are confirmed before payment.</p></div><aside className="company-pricing-offer"><span>LIMITED GRANDFATHERED OFFER</span><h3>{creditPricing?.grandfathered_offer?.school_limit || 2} schools · up to {creditPricing?.grandfathered_offer?.active_student_limit || 100} active students</h3><strong>{formatNaira(creditPricing?.grandfathered_offer?.unit_price_minor || 10_000)} per credit</strong><p>Available to the first two schools approved for the offer. It applies to the school’s first successful termly credit purchase only; later purchases use the standard rates.</p><button className="company-button company-button-primary" type="button" onClick={onSignup}>Register your school <span aria-hidden="true">↗</span></button></aside></div></section>
     <section id="how-it-works" className="company-section company-steps"><div className="company-section-heading"><div><p className="company-kicker">SCHOOL ONBOARDING</p><h2>How to Get Started</h2><p>Register independently, verify your account, and build your workspace as you go.</p></div><button className="company-button company-button-primary" onClick={onSignup}>Register Your School</button></div><div className="company-step-grid">{visibleSteps.map((step, index) => <article className="company-step-card" key={step.title}><div className="step-card-top"><span>{String(index + 1).padStart(2, '0')}</span><i aria-hidden="true">{index < getStartedSteps.length - 1 ? '↘' : '✓'}</i></div><PreviewWindow kind={step.kind} compact /><h3>{step.title}</h3><p>{step.text}</p><div className="step-tip"><b>Helpful tip</b><span>{step.tip}</span></div></article>)}</div><div className="company-grid-toggle-wrap"><button type="button" className="company-grid-toggle" aria-expanded={showAllSteps} onClick={() => setShowAllSteps((value) => !value)}>{showAllSteps ? 'Show fewer steps' : `View all ${getStartedSteps.length} setup steps`}<span aria-hidden="true">{showAllSteps ? '↑' : '↓'}</span></button></div><div className="company-verification-note"><span className="security-symbol">✓</span><div><strong>Email verification and school verification are different.</strong><p>Verifying the administrator’s email confirms access to that email account. Platform review separately determines the school’s verification status. Basic school setup can continue while that review is pending.</p></div></div></section>
 
     <section className="company-section company-security"><div className="security-copy"><p className="company-kicker">ACCESS WITH CARE</p><h2>School information stays in the right school context.</h2><p>EDUstacked applies access checks in the backend so school records are served through an authenticated school membership. School roles determine which actions a user can perform, and sensitive academic workflows have controlled access.</p><p>These are implemented access-control measures. We do not make claims here about certifications, encryption coverage, backups, or regulatory compliance.</p></div><div className="security-cards"><article><span>01</span><h3>School-level data separation</h3><p>Protected school records are scoped to the user's authorized school.</p></article><article><span>02</span><h3>Role-based permissions</h3><p>Owners, administrators, principals, teachers, and other staff receive different access.</p></article><article><span>03</span><h3>Controlled academic actions</h3><p>Assessment review and publication follow authorized workflows.</p></article></div></section>

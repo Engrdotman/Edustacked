@@ -180,6 +180,24 @@ class SchoolFeesApiTests(TestCase):
         self.assertEqual(response.data["settings"]["account_number"], "••••6789")
         provider.connect_account.assert_called_once()
 
+    @patch("apps.school_fees.views.provider_for")
+    def test_flutterwave_reconnect_prefers_the_school_current_subaccount(self, provider_for_mock):
+        current = self.configure_online(provider="flutterwave")
+        provider = Mock()
+        provider.connect_account.return_value = {
+            "account_name": "NORTHSIDE ACADEMY",
+            "provider_account_id": current.provider_account_id,
+        }
+        provider_for_mock.return_value = provider
+
+        response = self.api("post", "/api/v1/school-fees/settings/connect/", {
+            "provider": "flutterwave", "bank_code": "058", "bank_name": "Test Bank",
+            "account_number": "0123456789", "account_type": "Current", "business_mobile": "08030000000",
+        })
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(provider.connect_account.call_args.kwargs["existing_subaccount_id"], current.provider_account_id)
+
     def test_flutterwave_connection_explains_missing_school_phone(self):
         self.school.contact_phone = ""
         self.school.save(update_fields=["contact_phone"])
@@ -645,6 +663,7 @@ class SchoolFeesApiTests(TestCase):
     def test_flutterwave_routes_the_full_school_fee_to_its_verified_subaccount(self, request_mock):
         request_mock.side_effect = [
             {"account_name": "NORTHSIDE ACADEMY"},
+            [],
             {"subaccount_id": "RS_SCHOOL_1"},
             {"link": "https://checkout.example.test/fee"},
         ]
@@ -652,8 +671,9 @@ class SchoolFeesApiTests(TestCase):
         connected = provider.connect_account(
             bank_code="044", account_number="0123456789", business_name="Northside Academy",
             phone="08030000000", business_email="office@northside.example",
+            existing_subaccount_id="RS_PREVIOUS",
         )
-        payload = request_mock.call_args_list[1].args[2]
+        payload = request_mock.call_args_list[2].args[2]
         self.assertEqual(payload["split_type"], "percentage")
         self.assertEqual(payload["split_value"], 0.0)
         self.assertEqual(payload["business_email"], "office@northside.example")
@@ -663,8 +683,29 @@ class SchoolFeesApiTests(TestCase):
             callback_url="https://school.example.test/parent", subaccount_id=connected["provider_account_id"],
             channels=["card", "bank_transfer", "ussd"],
         )
-        checkout_payload = request_mock.call_args_list[2].args[2]
+        checkout_payload = request_mock.call_args_list[3].args[2]
+        self.assertEqual(checkout_payload["subaccounts"], [{"id": "RS_SCHOOL_1"}])
         self.assertEqual(checkout_payload["payment_options"], "card, banktransfer, ussd")
+
+    @patch.object(FlutterwaveSchoolProvider, "_request")
+    def test_flutterwave_reuses_existing_matching_subaccount(self, request_mock):
+        request_mock.side_effect = [
+            {"account_name": "NORTHSIDE ACADEMY"},
+            [{
+                "account_number": "0123456789", "account_bank": "044",
+                "business_name": "Northside Academy", "subaccount_id": "RS_SCHOOL_1",
+            }],
+        ]
+        provider = FlutterwaveSchoolProvider()
+
+        connected = provider.connect_account(
+            bank_code="044", account_number="0123456789", business_name="Northside Academy",
+            phone="08030000000", existing_subaccount_id="RS_SCHOOL_1",
+        )
+
+        self.assertEqual(connected["provider_account_id"], "RS_SCHOOL_1")
+        self.assertEqual(request_mock.call_count, 2)
+        self.assertEqual(request_mock.call_args_list[1].args[:2], ("GET", "/subaccounts?account_bank=044&account_number=0123456789"))
 
     def test_receipt_pdf_contains_a_school_fee_receipt(self):
         charge = self.create_schedule().charges.get()

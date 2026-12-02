@@ -141,16 +141,35 @@ class FlutterwaveSchoolProvider(SchoolPaymentProvider):
     def banks(self):
         return self._request("GET", "/banks/NG")
 
-    def connect_account(self, *, bank_code, account_number, business_name, phone, business_email=""):
+    def connect_account(self, *, bank_code, account_number, business_name, phone, business_email="", existing_subaccount_id=""):
         if not phone:
             raise ValidationError({"business_mobile": "Add a school contact phone number before connecting a Flutterwave account."})
         resolved = self._request("POST", "/accounts/resolve", {"account_number": account_number, "account_bank": bank_code})
         account_name = resolved.get("account_name", "").strip()
         if not account_name:
             raise ValidationError({"account_number": "Flutterwave could not verify this account. Confirm the bank and account number."})
+        if existing_subaccount_id:
+            query = f"?account_bank={quote(str(bank_code), safe='')}&account_number={quote(account_number, safe='')}"
+            existing_accounts = self._request("GET", f"/subaccounts{query}")
+            if isinstance(existing_accounts, dict):
+                existing_accounts = existing_accounts.get("data") or []
+            if isinstance(existing_accounts, list):
+                normalized_business_name = business_name[:100].strip().casefold()
+                existing = next((
+                    item for item in existing_accounts
+                    if isinstance(item, dict)
+                    and str(item.get("account_number", "")) == account_number
+                    and str(item.get("account_bank", "")) == str(bank_code)
+                    and str(item.get("business_name", "")).strip().casefold() == normalized_business_name
+                    and item.get("subaccount_id") == existing_subaccount_id
+                ), None)
+                if existing:
+                    return {"account_name": account_name, "provider_account_id": existing_subaccount_id}
         account = self._request("POST", "/subaccounts", {
             "account_bank": bank_code, "account_number": account_number,
             "business_name": business_name[:100], "business_mobile": phone[:20],
+            # EDUstacked takes no commission; Flutterwave assigns the remaining
+            # 100% share to this school's subaccount.
             "country": "NG", "split_type": "percentage", "split_value": 0.0,
             **({"business_email": business_email} if business_email else {}),
         })

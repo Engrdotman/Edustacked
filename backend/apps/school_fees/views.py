@@ -198,11 +198,15 @@ class ConnectPaymentAccountView(SchoolFeeView):
             raise serializers.ValidationError({"bank_name": "Select the bank for this account."})
         try:
             provider = provider_for(provider_name)
-            connected = provider.connect_account(
-                bank_code=bank_code, account_number=account_number,
-                business_name=school.name, phone=phone,
-                business_email=school.contact_email,
-            )
+            connection_arguments = {
+                "bank_code": bank_code, "account_number": account_number,
+                "business_name": school.name, "phone": phone,
+                "business_email": school.contact_email,
+            }
+            if provider_name == SchoolFeeSettings.Provider.FLUTTERWAVE:
+                current_setting = SchoolFeeSettings.objects.filter(school=school, provider=provider_name).first()
+                connection_arguments["existing_subaccount_id"] = current_setting.provider_account_id if current_setting else ""
+            connected = provider.connect_account(**connection_arguments)
         except (DjangoValidationError, ImproperlyConfigured) as exc:
             raise serializers.ValidationError(getattr(exc, "message_dict", None) or getattr(exc, "messages", [str(exc)])) from exc
         row, _ = SchoolFeeSettings.objects.get_or_create(school=school)
