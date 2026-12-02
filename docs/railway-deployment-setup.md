@@ -47,18 +47,7 @@ Create these in **backend service → Variables**. Do not paste actual secrets i
 | `CSRF_COOKIE_SAMESITE` | Set to `None` so browser requests can send the CSRF cookie to the Railway API. Both cookies require HTTPS in production. |
 | `FRONTEND_BASE_URL` | Exact HTTPS frontend origin, e.g. `https://edustackedng.netlify.app`. Used to create payment return URLs and account, parent, and platform links. Set one origin only; do not combine it with the Render API URL or a comma. |
 | `PASSWORD_RESET_FRONTEND_URL` | Exact public frontend origin used by account setup and forgot-password links. For the current Netlify site use `https://edustackedng.netlify.app`; change it if the public domain changes. |
-| `EMAIL_BACKEND` | For SendGrid Web API use `apps.core.sendgrid_backend.SendgridBackend`; for SMTP use `django.core.mail.backends.smtp.EmailBackend`. |
 | `PLATFORM_SIGNUP_NOTIFICATION_EMAIL` | EDUstacked inbox to alert when a new school workspace is registered. Defaults to `edustackedng@gmail.com`. |
-| `SENDGRID_SCHOOL_SIGNUP_NOTIFICATION_TEMPLATE_ID` | Optional SendGrid Dynamic Template ID for the platform alert. Receives `school_name`, `administrator_name`, `administrator_email`, `school_email`, `school_phone`, `school_type`, `country`, `state`, `local_government_area`, `verification_status`, `registered_at`, and `review_url`. |
-| `SENDGRID_API_KEY` | Required server-only SendGrid key when using the SendGrid Web API backend. Keep it in Railway's secret variables; never put it in Vercel or source. |
-| `SENDGRID_SANDBOX_MODE` | `false` for real delivery; `true` accepts test requests without delivering messages. |
-| `EMAIL_HOST` | Required only for SMTP: hostname from the chosen email provider. |
-| `EMAIL_PORT` | SMTP only; usually provider-specific `587` (STARTTLS) or `465` (implicit TLS). |
-| `EMAIL_HOST_USER` | SMTP only: username. |
-| `EMAIL_HOST_PASSWORD` | SMTP only: password/API credential; keep secret. |
-| `EMAIL_USE_TLS` | SMTP only: `true` for STARTTLS where required; do not also set SSL true. |
-| `EMAIL_USE_SSL` | SMTP only: `true` if the provider requires implicit TLS; do not also set TLS true. |
-| `DEFAULT_FROM_EMAIL` | Sender identity authenticated with the email provider. For SendGrid production delivery, use a sender/domain aligned with its SPF/DKIM authentication. |
 | `REDIS_URL` | Optional shared cache URL from a private Railway Redis service, e.g. `${{Redis.REDIS_URL}}`. Without it, Django falls back to per-process memory cache; set this to share API rate-limit cache across workers/instances. |
 | `PAYSTACK_SECRET_KEY` | Start with a Paystack test secret (`sk_test_...`) for test-mode checkout. The key is server-only. Set a live secret only after test-mode acceptance and business approval. |
 | `FLUTTERWAVE_SECRET_KEY` | Flutterwave test secret while testing, then the live secret after switching to live mode. Used only by the backend for hosted checkout and transaction verification. |
@@ -205,3 +194,20 @@ The Start Command remains:
 ```bash
 python -m gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
 ```
+
+## Resend email delivery
+
+The backend sends verification, password setup/reset, staff invitations, and platform notifications through Resend SMTP. Set these variables on the Railway backend only:
+
+| Variable | Value |
+| --- | --- |
+| EMAIL_BACKEND | django.core.mail.backends.smtp.EmailBackend |
+| EMAIL_HOST | smtp.resend.com |
+| EMAIL_PORT | 587 |
+| EMAIL_HOST_USER | resend |
+| RESEND_API_KEY | Resend API key; keep it secret |
+| EMAIL_USE_TLS | true |
+| EMAIL_USE_SSL | false |
+| DEFAULT_FROM_EMAIL | EDUstacked sender on a verified Resend domain |
+
+See [Resend email setup](RESEND-EMAIL-SETUP.md) for domain verification and delivery checks.

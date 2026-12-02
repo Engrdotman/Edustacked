@@ -36,15 +36,6 @@ Required production variables (set in Railway backend service Variables):
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://your-vercel-project.vercel.app,https://www.yourdomain.com` |
 | `FRONTEND_BASE_URL` | `https://www.yourdomain.com` |
 | `PASSWORD_RESET_FRONTEND_URL` | `https://edustackedng.netlify.app` (or the exact public frontend origin) |
-| `SENDGRID_PASSWORD_RESET_TEMPLATE_ID` | Active SendGrid Dynamic Template ID using the matching HTML and plain-text versions in `docs/templates/` |
-| `EMAIL_BACKEND` | `django.core.mail.backends.smtp.EmailBackend` |
-| `EMAIL_HOST` | SMTP hostname (e.g., `smtp.gmail.com`, `smtp.sendgrid.net`) |
-| `EMAIL_PORT` | `587` (for STARTTLS) or `465` (for implicit TLS) |
-| `EMAIL_HOST_USER` | Your SMTP username |
-| `EMAIL_HOST_PASSWORD` | Your SMTP API key or password (keep secret) |
-| `EMAIL_USE_TLS` | `true` (if EMAIL_PORT is 587) |
-| `EMAIL_USE_SSL` | `false` (or `true` if EMAIL_PORT is 465 and EMAIL_USE_TLS is false) |
-| `DEFAULT_FROM_EMAIL` | `EDUstacked <noreply@yourdomain.com>` |
 | `PLATFORM_DEMO_REQUEST_NOTIFICATION_EMAIL` | `edustackedng@gmail.com` (receives demo and assisted-onboarding request alerts) |
 | `PAYSTACK_SECRET_KEY` | `sk_test_...` for test mode; `sk_live_...` only after verified |
 | `FLUTTERWAVE_SECRET_KEY` | Flutterwave test secret for testing; live secret only after verified |
@@ -57,7 +48,6 @@ Optional variables:
 - `DB_CONN_MAX_AGE`: `60` (tune based on connection limits)
 - `DB_CONNECT_TIMEOUT`: `5`
 - `REDIS_URL`: `${{Redis.REDIS_URL}}` (private Railway Redis service reference; see [Redis setup](railway-redis-setup.md))
-- `SENDGRID_DEMO_REQUEST_NOTIFICATION_TEMPLATE_ID`: optional Dynamic Template ID for demo/onboarding request alerts; without it, the backend sends a plain-text email
 - Flutterwave webhook URL: `https://<your-railway-api-host>/api/v1/webhooks/flutterwave/` (one URL routes report-card credit, parent-fee, and SMS payments)
 - `DJANGO_SECURE_HSTS_SECONDS`: `31536000` (only after HTTPS verified)
 - `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS`: `false`
@@ -151,3 +141,15 @@ If a deployment fails:
 - Use Railway CLI: `railway logs`
 - Check for startup errors in pre-deploy command output
 - Monitor `/api/v1/health/database/` endpoint to confirm app is running
+
+## Resend email delivery
+
+- [ ] Add a Resend sending domain and verify its DNS records.
+- [ ] Set EMAIL_BACKEND to django.core.mail.backends.smtp.EmailBackend.
+- [ ] Set EMAIL_HOST=smtp.resend.com, EMAIL_PORT=587, EMAIL_HOST_USER=resend.
+- [ ] Save RESEND_API_KEY as a Railway secret.
+- [ ] Set EMAIL_USE_TLS=true and EMAIL_USE_SSL=false.
+- [ ] Set DEFAULT_FROM_EMAIL to a sender on the verified domain.
+- [ ] Request a verification email, password reset, and staff invitation, then confirm receipt and link behavior.
+
+See [Resend email setup](RESEND-EMAIL-SETUP.md).
