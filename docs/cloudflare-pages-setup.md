@@ -10,10 +10,16 @@ Create a Pages project from the EDUstacked Git repository and set:
 | --- | --- |
 | Production branch | main |
 | Root directory | frontend |
-| Build command | npm ci && npm run build -- --configLoader runner |
+| Build command | npm ci && npm run build |
 | Build output directory | dist |
 
-Cloudflare reads the Pages Function from frontend/functions/api/[[path]].js. The Vite build copies frontend/public/_redirects and frontend/public/_routes.json into dist. The redirect sends client-side React routes to index.html. The routes file limits Function invocations to /api/*.
+Cloudflare reads the Pages Function from frontend/functions/api/[[path]].js. The Vite build copies frontend/public/_routes.json into dist; it limits Function invocations to /api/*. Pages automatically serves the root index.html for unmatched client-side routes when there is no top-level 404.html, so no catch-all _redirects rule is needed.
+
+## Confirm this is a Pages project
+
+This repository uses Cloudflare Pages Functions for the `/api/*` proxy. Create the deployment as a **Pages** project by choosing Workers & Pages → Create application → Pages → Import an existing Git repository. Do not use a Workers Git deployment with `npx wrangler deploy`: a Workers static-assets deployment does not automatically run the Pages Function in `frontend/functions/`.
+
+If a build log says `Executing user deploy command: npx wrangler deploy`, `Worker Name`, or `workers/scripts/.../versions`, it is deploying a Worker rather than this Pages setup. The SPA build can still succeed, but API requests will not use this repository's Pages proxy. Switch the Cloudflare project to Pages and use the settings above.
 
 ## Configure the Pages API origin
 
