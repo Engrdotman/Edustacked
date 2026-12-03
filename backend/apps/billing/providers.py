@@ -86,6 +86,18 @@ class FlutterwaveProvider:
         if not str(transaction_id).isdigit():
             raise ValidationError({"payment": "Flutterwave transaction ID is missing or invalid."})
         data = self._request("GET", f"/transactions/{quote(str(transaction_id), safe='')}/verify")
+        return self._normalize_verification(data)
+
+    def verify_by_reference(self, reference):
+        if not reference:
+            raise ValidationError({"payment": "Flutterwave payment reference is missing."})
+        data = self._request(
+            "GET", f"/transactions/verify_by_reference?tx_ref={quote(str(reference), safe='')}"
+        )
+        return self._normalize_verification(data)
+
+    @staticmethod
+    def _normalize_verification(data):
         data["reference"] = data.get("tx_ref")
         data["status"] = "success" if data.get("status") == "successful" else data.get("status")
         try:
@@ -179,7 +191,9 @@ class BachsProvider:
         payment_status = str(data.get("payment_status", "")).lower()
         if checkout_status == "completed" and payment_status in {"succeeded", "paid"}:
             result_status = "success"
-        elif checkout_status in {"expired", "cancelled"} or payment_status in {"failed", "canceled"}:
+        elif checkout_status in {"cancelled", "canceled"} or payment_status == "canceled":
+            result_status = "cancelled"
+        elif checkout_status == "expired" or payment_status == "failed":
             result_status = "failed"
         else:
             result_status = "pending"

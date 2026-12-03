@@ -163,6 +163,25 @@ class AcademicSetupApiTests(TestCase):
         self.assertFalse(subject_obj.is_active)
         self.assertTrue(ClassSubject.objects.filter(pk=assignment.data["id"]).exists())
 
+    def test_senior_secondary_class_departments_create_update_and_validate(self):
+        created = self.api("post", "/api/v1/academics/classes/", {
+            "name": "SS 1", "code": "SS1", "category": "senior_secondary",
+            "departments": ["Science", "Arts", "Science"],
+        }, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        self.assertEqual(created.data["departments"], ["Arts", "Science"])
+
+        updated = self.api("patch", f"/api/v1/academics/classes/{created.data['id']}/", {
+            "departments": ["Science", "Commercial"],
+        }, format="json")
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        self.assertEqual(updated.data["departments"], ["Commercial", "Science"])
+
+        invalid = self.api("post", "/api/v1/academics/classes/", {
+            "name": "Primary 1", "category": "primary", "departments": ["Science"],
+        }, format="json")
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_grading_scale_requires_valid_nonoverlapping_complete_bands(self):
         bad_active = self.api("post", "/api/v1/academics/grading-scales/", {"name": "Invalid", "is_active": True}, format="json")
         self.assertEqual(bad_active.status_code, status.HTTP_400_BAD_REQUEST)

@@ -160,6 +160,36 @@ class ClassLevel(models.Model):
         return self.name
 
 
+class ClassDepartment(models.Model):
+    """A school-owned department offered within a senior-secondary class."""
+
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="class_departments")
+    class_level = models.ForeignKey(ClassLevel, on_delete=models.CASCADE, related_name="departments")
+    name = models.CharField(max_length=100)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("name",)
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "class_level", name="class_department_class_name_ci_uniq"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.class_level_id and self.school_id and self.class_level.school_id != self.school_id:
+            raise ValidationError({"class_level": "The selected class belongs to another school."})
+        if self.class_level_id and self.class_level.category != ClassLevel.Category.SENIOR_SECONDARY:
+            raise ValidationError({"class_level": "Departments can only be configured for senior-secondary classes."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.class_level} — {self.name}"
+
+
 class PromotionCriteria(models.Model):
     """School-defined year-end decision threshold for one class level."""
 

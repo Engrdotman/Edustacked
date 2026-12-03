@@ -158,6 +158,8 @@ def build_report_snapshot(enrollment, term):
             "maximum": str(sum(maxima, Decimal("0"))),
             "average_percentage": str((sum(percentages, Decimal("0")) / len(percentages)).quantize(Decimal("0.01"))),
             "subjects_taken": len(rows),
+            # Keep roster size available as context, but use the scored cohort
+            # as the denominator for any published class position.
             "class_size": len(cohort),
             "class_position": None,
             "class_position_size": 0,
@@ -181,9 +183,9 @@ def build_report_snapshot(enrollment, term):
             current_average = sum(percentages, Decimal("0")) / len(percentages)
             if enrollment.pk in complete_peers:
                 overall["class_position"] = 1 + sum(score > current_average for score in complete_peers.values())
-                # Ranking compares approved results, while the displayed denominator
-                # should describe the full eligible class roster for this term.
-                overall["class_position_size"] = len(cohort_enrollment_ids)
+                # Students without an approved result for every ranked subject
+                # cannot be compared, so they must not inflate the rank denominator.
+                overall["class_position_size"] = len(complete_peers)
     snapshot = {
         "school": {
             "name": school.name, "contact_email": school.contact_email,

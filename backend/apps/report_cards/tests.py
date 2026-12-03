@@ -15,6 +15,7 @@ from apps.staff.models import StaffProfile, TeacherAssignment, TeacherProfile
 from apps.students.models import Student, StudentEnrollment
 
 from .models import ReportCard, ReportCardAuditEvent, ReportCardRevision
+from .services import build_report_snapshot
 
 User = get_user_model()
 
@@ -90,6 +91,41 @@ class ReportCardApiTests(TestCase):
         self.assertEqual(snapshot["overall"]["average_percentage"], "85.50")
         self.assertEqual(snapshot["overall"]["class_position"], 1)
 
+    def test_class_position_uses_only_approved_comparable_results_and_handles_ties(self):
+        def add_peer(admission_number, percentage, *, approved=True):
+            student = Student.objects.create(
+                school=self.school, admission_number=admission_number,
+                first_name="Sample", last_name=admission_number,
+            )
+            enrollment = StudentEnrollment.objects.create(
+                school=self.school, student=student, academic_session=self.session,
+                class_level=self.level, class_arm=self.arm, enrollment_date=date(2026, 9, 1),
+                status=StudentEnrollment.Status.ACTIVE,
+            )
+            if approved:
+                score = Decimal(str(percentage))
+                AssessmentResult.objects.create(
+                    school=self.school, plan=self.plan, student=student, enrollment=enrollment,
+                    status=AssessmentResult.Status.APPROVED, approved_total=score,
+                    approved_maximum=Decimal("100.00"), approved_percentage=score,
+                    approved_grade="A", approved_grade_point=Decimal("4.00"),
+                    approved_calculation={"complete": True, "components": [], "percentage": str(score)},
+                )
+
+        add_peer("RPT-002", "95.00")
+        add_peer("RPT-003", "85.50")  # same score gets the same competition rank
+        add_peer("RPT-004", None, approved=False)
+
+        snapshot, errors = build_report_snapshot(self.enrollment, self.term)
+
+        self.assertFalse(errors)
+        self.assertEqual(snapshot["subjects"][0]["class_position"], 2)
+        self.assertEqual(snapshot["subjects"][0]["class_size"], 4)  # roster context
+        self.assertEqual(snapshot["subjects"][0]["class_size_with_result"], 3)
+        self.assertEqual(snapshot["overall"]["class_position"], 2)
+        self.assertEqual(snapshot["overall"]["class_size"], 4)  # roster context
+        self.assertEqual(snapshot["overall"]["class_position_size"], 3)
+
     def test_unapproved_results_block_review_and_bulk_generation_reports_issues(self):
         AssessmentResult.objects.filter(pk=self.result.pk).update(status=AssessmentResult.Status.DRAFT)
         card = self.generate()
@@ -144,6 +180,8 @@ class ReportCardApiTests(TestCase):
         pdf = self.api("get", f"/api/v1/report-cards/{card['id']}/pdf/")
         self.assertEqual(pdf.status_code, status.HTTP_200_OK)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf["Content-Disposition"].startswith("attachment;"))
+        self.assertIn(".pdf", pdf["Content-Disposition"])
         self.assertTrue(pdf.content.startswith(b"%PDF"))
         self.result.approved_total = Decimal("99.00")
         self.result.approved_percentage = Decimal("99.00")

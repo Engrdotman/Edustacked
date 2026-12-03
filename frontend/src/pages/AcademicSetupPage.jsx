@@ -10,7 +10,7 @@ const sections = [
 ]
 const emptySession = { name: '', start_date: '', end_date: '' }
 const emptyTerm = { name: '', sequence: '1', start_date: '', end_date: '' }
-const emptyClass = { name: '', code: '', category: '', description: '' }
+const emptyClass = { name: '', code: '', category: '', departments: '', description: '' }
 const emptyArm = { name: '', description: '' }
 const emptySubject = { name: '', code: '', description: '' }
 const emptyScale = { name: '', maximum_score: '100.00', description: '' }
@@ -195,7 +195,13 @@ export default function AcademicSetupPage({ navigate }) {
   async function saveClass(event) {
     event.preventDefault()
     const path = classEditId ? `classes/${classEditId}/` : 'classes/'
-    await submit(() => academicRequest(path, { method: classEditId ? 'PATCH' : 'POST', body: classForm }), async () => {
+    const payload = {
+      ...classForm,
+      departments: classForm.category === 'senior_secondary'
+        ? [...new Set(classForm.departments.split(',').map((name) => name.trim()).filter(Boolean))]
+        : [],
+    }
+    await submit(() => academicRequest(path, { method: classEditId ? 'PATCH' : 'POST', body: payload }), async () => {
       setClassForm(emptyClass); setClassEditId(null); await refreshClasses()
     })
   }
@@ -345,12 +351,13 @@ export default function AcademicSetupPage({ navigate }) {
               <div className="academic-panel"><h2>Classes / grade levels</h2>
                 <EntryList rows={matching(classes)} empty="No classes added yet." render={(row) => <article className={`academic-record ${String(row.id) === String(classId) ? 'selected' : ''}`} key={row.id}>
                   <button className="academic-record-main" type="button" onClick={() => setClassId(String(row.id))}><strong>{row.name}</strong><span>{row.code || row.category || 'No code'} · {row.is_active ? 'Active' : 'Inactive'}</span></button>
-                  <button className="small-button" type="button" onClick={() => { setClassEditId(row.id); setClassForm({ name: row.name, code: row.code, category: row.category, description: row.description }) }}>Edit</button>
+                  <button className="small-button" type="button" onClick={() => { setClassEditId(row.id); setClassForm({ name: row.name, code: row.code, category: row.category, departments: (row.departments || []).join(', '), description: row.description }) }}>Edit</button>
                   <button className="small-button" disabled={saving} type="button" onClick={() => changeStatus(`classes/${row.id}/`, 'is_active', !row.is_active, refreshClasses, `${row.is_active ? 'Deactivate' : 'Activate'} ${row.name}?`)}>{row.is_active ? 'Deactivate' : 'Activate'}</button>
                 </article>} />
                 <form className="academic-form" onSubmit={saveClass}><h3>{classEditId ? 'Edit class' : 'Add class'}</h3>
                   <FormField label="Class name"><input required maxLength="100" value={classForm.name} onChange={(e) => setClassForm({ ...classForm, name: e.target.value })} placeholder="Primary 1" /></FormField>
                   <div className="academic-form-grid"><FormField label="Code (optional)"><input maxLength="30" value={classForm.code} onChange={(e) => setClassForm({ ...classForm, code: e.target.value })} placeholder="e.g. JSS1" /></FormField><FormField label="Category"><select value={classForm.category} onChange={(e) => setClassForm({ ...classForm, category: e.target.value })}><option value="">Choose category</option><option value="early_years">Early years</option><option value="primary">Primary</option><option value="junior_secondary">Junior secondary</option><option value="senior_secondary">Senior secondary</option><option value="other">Other</option></select></FormField></div>
+                  {classForm.category === 'senior_secondary' && <FormField label="Departments (comma-separated)"><input maxLength="1000" value={classForm.departments} onChange={(e) => setClassForm({ ...classForm, departments: e.target.value })} placeholder="Science, Arts, Commercial" /><small>These options belong to this class. You can add up to 30 departments.</small></FormField>}
                   <FormField label="Description"><textarea rows="2" value={classForm.description} onChange={(e) => setClassForm({ ...classForm, description: e.target.value })} placeholder="Optional notes about this class" /></FormField>
                   <div className="form-actions"><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : classEditId ? 'Save class' : 'Create class'}</button>{classEditId && <button className="secondary-button" type="button" onClick={() => { setClassEditId(null); setClassForm(emptyClass) }}>Cancel</button>}</div>
                 </form>

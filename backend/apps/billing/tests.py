@@ -386,6 +386,57 @@ class BillingIntegrationTests(ReportCardApiTests):
         self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 20)
         self.assertFalse(CreditTransaction.objects.filter(payment=payment).exists())
 
+    @override_settings(FLUTTERWAVE_SECRET_KEY="fw-test", FLUTTERWAVE_WEBHOOK_SECRET="fw-hook")
+    @patch("apps.billing.providers.FlutterwaveProvider.initialize", return_value={"authorization_url": "https://checkout.flutterwave.com/test"})
+    @patch("apps.billing.views.FlutterwaveProvider.verify")
+    @patch("apps.billing.views.FlutterwaveProvider.verify_by_reference")
+    def test_flutterwave_cancel_redirect_is_recorded_and_later_verified_success_can_recover(self, verify_by_reference, verify, _initialize):
+        started = self.api("post", "/api/v1/billing/purchases/", {"credits": 3, "provider": "flutterwave"})
+        self.assertEqual(started.status_code, status.HTTP_201_CREATED, started.data)
+        payment = CreditPayment.objects.get(reference=started.data["reference"])
+        verify_by_reference.return_value = {"reference": payment.reference, "status": "pending"}
+
+        cancelled = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {"status": "cancelled"})
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK, cancelled.data)
+        self.assertEqual(cancelled.data["status"], CreditPayment.Status.CANCELLED)
+        self.assertEqual(cancelled.data["balance"], 20)
+        self.assertFalse(CreditTransaction.objects.filter(payment=payment).exists())
+        verify.assert_not_called()
+        verify_by_reference.assert_called_once_with(payment.reference)
+
+        verify.return_value = {
+            "id": 22334455, "reference": payment.reference, "status": "success",
+            "amount": payment.amount_minor, "currency": payment.currency,
+            "customer": {"email": payment.customer_email},
+        }
+        raw = json.dumps({"event": "charge.completed", "data": {"id": 22334455, "tx_ref": payment.reference}}, separators=(",", ":")).encode()
+        self.client.force_authenticate(user=None)
+        delivered = self.client.post("/api/v1/webhooks/flutterwave/", data=raw, content_type="application/json", HTTP_VERIF_HASH="fw-hook")
+        self.assertEqual(delivered.status_code, status.HTTP_200_OK, delivered.data)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, CreditPayment.Status.SUCCESS)
+        self.assertEqual(CreditAccount.objects.get(school=self.school).balance, 23)
+        self.assertEqual(CreditTransaction.objects.filter(payment=payment, kind=CreditTransaction.Kind.PURCHASE).count(), 1)
+        verify.assert_called_once_with(22334455)
+
+    @patch("apps.billing.providers.FlutterwaveProvider.initialize", return_value={"authorization_url": "https://checkout.flutterwave.com/test"})
+    @patch("apps.billing.views.FlutterwaveProvider.verify_by_reference")
+    def test_old_flutterwave_pending_payment_can_be_reconciled_by_reference(self, verify_by_reference, _initialize):
+        started = self.api("post", "/api/v1/billing/purchases/", {"credits": 3, "provider": "flutterwave"})
+        self.assertEqual(started.status_code, status.HTTP_201_CREATED, started.data)
+        payment = CreditPayment.objects.get(reference=started.data["reference"])
+        verify_by_reference.return_value = {
+            "reference": payment.reference, "status": "cancelled", "amount": payment.amount_minor,
+            "currency": payment.currency, "id": "", "customer": {"email": payment.customer_email},
+        }
+
+        result = self.api("post", f"/api/v1/billing/payments/{payment.reference}/", {})
+
+        self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)
+        self.assertEqual(result.data["status"], CreditPayment.Status.CANCELLED)
+        self.assertEqual(result.data["balance"], 20)
+        verify_by_reference.assert_called_once_with(payment.reference)
+
     @patch("apps.billing.providers.PaystackProvider.initialize", return_value={"authorization_url": "https://checkout.paystack.com/test", "access_code": "test-access"})
     def test_package_price_is_server_controlled_and_verified_purchase_idempotent(self, _initialize):
         package = CreditPackage.objects.create(name="Starter", credits=5, price_minor=125000, is_active=True)

@@ -280,7 +280,7 @@ def apply_provider_result(payment, data):
         payment.verified_at = timezone.now()
         payment.provider_transaction_id = str(data.get("id", ""))
         payment.save(update_fields=("status", "verified_at", "provider_transaction_id", "updated_at"))
-    elif status in {"failed", "abandoned", "reversed"}:
+    elif status in {"failed", "abandoned", "cancelled", "canceled", "reversed"}:
         if status == "reversed" and payment.status == CreditPayment.Status.SUCCESS:
             payment.status = CreditPayment.Status.REVERSED
             payment.save(update_fields=("status", "updated_at"))
@@ -290,13 +290,22 @@ def apply_provider_result(payment, data):
                           "description": "Provider reports a reversal. Credits were not automatically removed; reconcile against the remaining balance and approved refund policy."},
             )
         elif payment.status == CreditPayment.Status.PENDING:
-            payment.status = CreditPayment.Status.FAILED
+            payment.status = (
+                CreditPayment.Status.CANCELLED
+                if status in {"cancelled", "canceled", "abandoned"}
+                else CreditPayment.Status.FAILED
+            )
             payment.save(update_fields=("status", "updated_at"))
             CreditPricingAuditEvent.objects.create(
-                action="purchase_failed", actor=None, school=payment.school,
+                action="purchase_cancelled" if payment.status == CreditPayment.Status.CANCELLED else "purchase_failed",
+                actor=None, school=payment.school,
                 eligibility=payment.pricing_eligibility, payment=payment,
-                reason="Provider verification confirmed that the payment was not completed; no credits were added.",
-                after_snapshot={**payment.pricing_snapshot, "status": CreditPayment.Status.FAILED},
+                reason=(
+                    "Provider checkout was cancelled or abandoned; no credits were added."
+                    if payment.status == CreditPayment.Status.CANCELLED
+                    else "Provider verification confirmed that the payment was not completed; no credits were added."
+                ),
+                after_snapshot={**payment.pricing_snapshot, "status": payment.status},
             )
     return payment
 

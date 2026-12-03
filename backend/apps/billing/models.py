@@ -135,6 +135,7 @@ class CreditPayment(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         SUCCESS = "success", "Successful"
+        CANCELLED = "cancelled", "Cancelled"
         FAILED = "failed", "Failed"
         REVERSED = "reversed", "Reversed / under review"
 

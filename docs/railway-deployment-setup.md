@@ -1,12 +1,12 @@
 # EDUstacked Railway Setup (Django API + PostgreSQL)
 
-This guide matches the current repository layout. It configures the Django API on Railway and leaves the React frontend on Vercel. The Railway and Vercel accounts/domains are configured by the project owner; this document does not create or deploy external resources.
+This guide matches the current repository layout. It configures the Django API and PostgreSQL on Railway, with the React/Vite frontend on Cloudflare Pages. The hosting accounts/domains are configured by the project owner; this document does not create or deploy external resources.
 
 ## Recommended service layout
 
 - **Railway service `Postgres`:** one private Railway PostgreSQL service for the central SaaS database. All schools share this database and are separated by school membership and `school_id` scope. Do not create a database per school.
 - **Railway service `backend`:** connect the GitHub repository, set **Root Directory** to `/backend`, and deploy the Django API from that directory.
-- **Vercel:** continue to serve the React/Vite frontend in `/frontend`.
+- **Cloudflare Pages:** serve the static React/Vite frontend in `/frontend`; its Pages Function proxies `/api/*` to Railway so browser authentication stays same-origin.
 - **Offline CBT:** its LAN server is a separate school-side Django + SQLite application in `/local_cbt_server`; do not deploy that server as the central Railway API.
 
 Railway's PostgreSQL service exposes a private `DATABASE_URL`. Reference it from the backend service instead of enabling public database networking. Railway documents PostgreSQL as private by default and provides `DATABASE_URL`; its pre-deploy command is intended for migrations and runs with service variables/network access. See [Railway PostgreSQL](https://docs.railway.com/databases/postgresql) and [Pre-Deploy Command](https://docs.railway.com/deployments/pre-deploy-command).
@@ -41,12 +41,12 @@ Create these in **backend service → Variables**. Do not paste actual secrets i
 | `DJANGO_DEBUG` | `false` |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (change `Postgres` if your Railway database service has another name). This project already parses PostgreSQL URLs and requires PostgreSQL when debug is off. |
 | `DJANGO_ALLOWED_HOSTS` | Railway API hostname, e.g. `edustacked-api-production.up.railway.app`, plus any API custom domain. Hostnames only: no scheme, path, or wildcard. |
-| `DJANGO_CORS_ALLOWED_ORIGINS` | Exact frontend origins, e.g. `https://your-vercel-project.vercel.app,https://www.yourdomain.ng`. Include every actual production frontend origin; no paths or trailing slash. |
-| `DJANGO_CSRF_TRUSTED_ORIGINS` | Full origins with scheme, e.g. `https://your-vercel-project.vercel.app,https://www.yourdomain.ng`. |
-| `AUTH_REFRESH_COOKIE_SAMESITE` | Set to `None` for separate Vercel/Railway domains; the refresh cookie is Secure and HttpOnly. |
-| `CSRF_COOKIE_SAMESITE` | Set to `None` so browser requests can send the CSRF cookie to the Railway API. Both cookies require HTTPS in production. |
-| `FRONTEND_BASE_URL` | Exact HTTPS frontend origin, e.g. `https://edustackedng.netlify.app`. Used to create payment return URLs and account, parent, and platform links. Set one origin only; do not combine it with the Render API URL or a comma. |
-| `PASSWORD_RESET_FRONTEND_URL` | Exact public frontend origin used by account setup and forgot-password links. For the current Netlify site use `https://edustackedng.netlify.app`; change it if the public domain changes. |
+| `DJANGO_CORS_ALLOWED_ORIGINS` | Add exact frontend origins only if a client calls Railway directly, e.g. `https://your-project.pages.dev,https://www.yourdomain.ng`. No paths or trailing slash. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Full Cloudflare frontend origins with scheme, e.g. `https://your-project.pages.dev,https://www.yourdomain.ng`. |
+| `AUTH_REFRESH_COOKIE_SAMESITE` | `Lax` for the same-origin Pages proxy; the refresh cookie is Secure and HttpOnly in production. |
+| `CSRF_COOKIE_SAMESITE` | `Lax` for the same-origin Pages proxy. Both cookies require HTTPS in production. |
+| `FRONTEND_BASE_URL` | Exact HTTPS Cloudflare frontend origin, e.g. `https://your-project.pages.dev`. Used to create payment return URLs and account, parent, and platform links. Set one origin only; do not include a path or comma-separated origins. |
+| `PASSWORD_RESET_FRONTEND_URL` | Exact public Cloudflare frontend origin used by account setup and password-reset links. Change it if the public domain changes. |
 | `PLATFORM_SIGNUP_NOTIFICATION_EMAIL` | EDUstacked inbox to alert when a new school workspace is registered. Defaults to `edustackedng@gmail.com`. |
 | `REDIS_URL` | Optional shared cache URL from a private Railway Redis service, e.g. `${{Redis.REDIS_URL}}`. Without it, Django falls back to per-process memory cache; set this to share API rate-limit cache across workers/instances. |
 | `PAYSTACK_SECRET_KEY` | Start with a Paystack test secret (`sk_test_...`) for test-mode checkout. The key is server-only. Set a live secret only after test-mode acceptance and business approval. |
@@ -66,7 +66,7 @@ Create these in **backend service → Variables**. Do not paste actual secrets i
 | `AUTH_LOGIN_FAILURE_WINDOW_SECONDS` | Optional; defaults to `900`. |
 | `AUTH_LOGIN_LOCKOUT_SECONDS` | Optional; defaults to `900`. |
 
-The code does **not** read `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_URL`, `PAYSTACK_MODE`, or `PAYSTACK_PUBLIC_KEY`. Use the project-specific names above. Test/live selection is controlled by which provider secret key is configured; do not add a payment secret to the frontend. `VITE_API_BASE_URL` belongs in Vercel, not Railway.
+The code does **not** read `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_URL`, `PAYSTACK_MODE`, or `PAYSTACK_PUBLIC_KEY`. Use the project-specific names above. Test/live selection is controlled by which provider secret key is configured; do not add a payment secret to the frontend. For Cloudflare Pages, leave `VITE_API_BASE_URL` empty and set `API_ORIGIN` in Pages project settings.
 
 ### Flutterwave setup
 
@@ -77,7 +77,7 @@ The code does **not** read `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED
    `https://<your-railway-api-host>/api/v1/webhooks/flutterwave/`
 
    It routes verified Flutterwave payments for report-card credits, parent school fees, and SMS bundles to the matching payment record. Enable the `charge.completed` notification and webhook retries.
-4. Set `FRONTEND_BASE_URL` and `DJANGO_CSRF_TRUSTED_ORIGINS` to the exact public frontend origin (for example, `https://your-project.vercel.app`), without a path or trailing slash. `DJANGO_CORS_ALLOWED_ORIGINS` is only needed if a client calls Railway directly instead of using the Vercel `/api` proxy.
+4. Set `FRONTEND_BASE_URL` and `DJANGO_CSRF_TRUSTED_ORIGINS` to the exact Cloudflare Pages origin, without a path or trailing slash. `DJANGO_CORS_ALLOWED_ORIGINS` is only needed if a client calls Railway directly instead of using the Pages `/api` proxy.
 5. Redeploy the Railway backend after saving variables. No database migration is needed for Flutterwave configuration.
 
 Checkout is hosted by Flutterwave and initialized by the backend. After checkout and on webhook delivery, the backend verifies the transaction ID with Flutterwave and checks the reference, status, currency, and exact expected amount before applying credits or fees. Keep the secret key out of all `VITE_` variables and frontend source.
@@ -98,15 +98,9 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"
 
 Generate distinct values for `DJANGO_SECRET_KEY`, `CBT_LICENSE_SIGNING_KEY`, and `CBT_PACKAGE_SIGNING_KEY`. The CBT signing values must remain stable across deployments and must match the configured school-local verifier where the current symmetric signing architecture requires it.
 
-## Vercel frontend variable
+## Cloudflare Pages frontend
 
-In the Vercel project for `/frontend`, set this for Production (and set appropriate API URLs separately for Preview/Development):
-
-```dotenv
-VITE_API_BASE_URL=/api
-```
-
-`frontend/vercel.json` proxies `/api/*` to the Railway service without changing the browser origin. This keeps auth cookies first-party on mobile browsers. Add the exact Vercel origin to Railway's `DJANGO_CSRF_TRUSTED_ORIGINS`; keep `DJANGO_CORS_ALLOWED_ORIGINS` set for direct clients if needed. Vite embeds `VITE_` values into the public browser build. Never put a Paystack secret, Django secret, SMTP password, database URL, or CBT signing key in a `VITE_` variable. After changing this variable, trigger a Vercel rebuild.
+Configure the Pages project with root `frontend`, build command `npm ci && npm run build`, and output directory `dist`. Set its runtime `API_ORIGIN` variable to the Railway backend origin. Keep `VITE_API_BASE_URL` empty so the browser uses the same-origin proxy. Add the Pages origin to Railway's `DJANGO_CSRF_TRUSTED_ORIGINS`; CORS is not needed for calls through the proxy. See [Cloudflare Pages setup](cloudflare-pages-setup.md) for the routing files and verification steps. Never put a Paystack secret, Django secret, SMTP password, database URL, or CBT signing key in a `VITE_` variable.
 
 ## PostgreSQL tables: use Django migrations
 
@@ -141,8 +135,8 @@ To inspect generated SQL for an individual migration locally, use `python manage
 
 1. Add Railway PostgreSQL; keep it private.
 2. Set backend Root Directory `/backend`, build/start commands, pre-deploy migration, and database health-check path.
-3. Add required backend variables and exact Vercel origin values. Keep secrets in Railway's variable vault.
-4. Configure Vercel `VITE_API_BASE_URL=/api` and rebuild the frontend; the Vercel rewrite proxies API calls to Railway.
+3. Add required backend variables and the Cloudflare Pages origin. Keep secrets in Railway's variable vault.
+4. Connect `/frontend` to Cloudflare Pages, set `API_ORIGIN`, and deploy. The Pages Function proxies API calls to Railway.
 5. Deploy the backend, inspect build/runtime logs, and confirm Railway health check succeeds at `/api/v1/health/database/`.
 6. Confirm Django admin static assets. If unstyled, finish WhiteNoise/static-host configuration before relying on admin.
 7. Test signup/verification email, login/refresh/logout across the production frontend/Railway domains, and a Flutterwave **test-mode** purchase. Do not switch Flutterwave to live until checkout, callback, webhook, and server-side verification have been confirmed.
@@ -211,3 +205,6 @@ The backend sends verification, password setup/reset, staff invitations, and pla
 | DEFAULT_FROM_EMAIL | EDUstacked sender on a verified Resend domain |
 
 See [Resend email setup](RESEND-EMAIL-SETUP.md) for domain verification and delivery checks.
+## Cloudflare Pages setup details
+
+For the complete Pages project settings, environment variables, SPA routing, API proxy behavior, Redis guidance, and initial cost model, see [Cloudflare Pages setup](cloudflare-pages-setup.md).

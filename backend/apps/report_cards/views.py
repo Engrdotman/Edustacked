@@ -492,7 +492,7 @@ def render_report_pdf(card, revision, snapshot):
     student = snapshot.get("student", {})
     overall = snapshot.get("overall") or {}
     class_position = overall.get("class_position")
-    class_size = overall.get("class_size") or overall.get("class_position_size")
+    class_size = overall.get("class_position_size") or overall.get("class_size")
     position_text = position_label(class_position, class_size)
     identity = [
         ["Student", student.get("name", ""), "Admission no.", student.get("admission_number", "")],
@@ -571,7 +571,7 @@ def render_report_pdf(card, revision, snapshot):
                     styles["ResultCell"],
                 ))
             position = position_label(
-                subject.get("class_position"), subject.get("class_size") or class_size,
+                subject.get("class_position"), subject.get("class_size_with_result") or subject.get("class_size") or class_size,
                 subject.get("class_size_with_result"),
             ) if subject.get("class_position") else "-"
             cells.extend(Paragraph(escape(str(value)), styles["ResultCell"]) for value in (
@@ -600,7 +600,7 @@ def render_report_pdf(card, revision, snapshot):
             breakdown = "<br/>".join(component_lines) or "No component detail"
             high_low = f"{subject.get('highest_total') or '-'} / {subject.get('lowest_total') or '-'}"
             position = position_label(
-                subject.get("class_position"), subject.get("class_size") or class_size,
+                subject.get("class_position"), subject.get("class_size_with_result") or subject.get("class_size") or class_size,
                 subject.get("class_size_with_result"),
             ) if subject.get("class_position") else "-"
             wrapped_data.append([
@@ -631,7 +631,7 @@ def render_report_pdf(card, revision, snapshot):
                 for component in subject.get("components", [])
             ) or "No component scores"
             subject_position = position_label(
-                subject.get("class_position"), subject.get("class_size") or class_size,
+                subject.get("class_position"), subject.get("class_size_with_result") or subject.get("class_size") or class_size,
                 subject.get("class_size_with_result"),
             ) if subject.get("class_position") else "Not ranked"
             subject_total = subject.get("total") if subject.get("total") is not None else "-"

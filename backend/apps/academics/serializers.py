@@ -5,7 +5,7 @@ from rest_framework import serializers
 from apps.schools.tenancy import resolve_authorized_school
 
 from .models import (
-    AcademicSession, ClassArm, ClassLevel, ClassSubject, GradeBand, PromotionCriteria,
+    AcademicSession, ClassArm, ClassDepartment, ClassLevel, ClassSubject, GradeBand, PromotionCriteria,
     GradingScale, Subject, Term,
 )
 
@@ -82,39 +82,73 @@ class TermSerializer(ValidatedModelSerializer):
             return super().update(instance, validated_data)
 
 
+class ClassDepartmentsField(serializers.Field):
+    default_error_messages = {"not_a_list": "Enter departments as a list of names."}
+
+    def to_representation(self, value):
+        return list(value.filter(is_active=True).order_by("name").values_list("name", flat=True))
+
+    def to_internal_value(self, data):
+        if not isinstance(data, list):
+            self.fail("not_a_list")
+        if any(not isinstance(value, str) or len(value) > 100 for value in data):
+            raise serializers.ValidationError("Each department must be a name of at most 100 characters.")
+        cleaned = list(dict.fromkeys(value.strip() for value in data if value.strip()))
+        if len(cleaned) > 30:
+            raise serializers.ValidationError("A class can have at most 30 departments.")
+        return cleaned
+
+
 class ClassLevelSerializer(ValidatedModelSerializer):
     school = serializers.PrimaryKeyRelatedField(read_only=True)
-    departments = serializers.ListField(child=serializers.CharField(max_length=100), write_only=True, required=False)
+    departments = ClassDepartmentsField(required=False)
 
     class Meta:
         model = ClassLevel
         fields = ("id", "school", "name", "code", "category", "departments", "description", "is_active", "created_at", "updated_at")
         read_only_fields = ("id", "school", "created_at", "updated_at")
 
-    def validate_departments(self, values):
-        cleaned = list(dict.fromkeys(value.strip() for value in values if value.strip()))
-        if len(cleaned) > 30:
-            raise serializers.ValidationError("A class can have at most 30 departments.")
-        return cleaned
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        category = attrs.get("category", getattr(self.instance, "category", ""))
+        submitted_departments = attrs.get("departments")
+        has_departments = bool(submitted_departments) if submitted_departments is not None else (
+            self.instance is not None and self.instance.departments.filter(is_active=True).exists()
+        )
+        if has_departments and category != ClassLevel.Category.SENIOR_SECONDARY:
+            raise serializers.ValidationError({"departments": "Departments can only be configured for senior-secondary classes."})
+        return attrs
 
     def create(self, validated_data):
         departments = validated_data.pop("departments", [])
-        instance = super().create(validated_data)
-        self._save_departments(instance, departments)
-        return instance
+        with transaction.atomic():
+            instance = super().create(validated_data)
+            self._save_departments(instance, departments)
+            return instance
 
     def update(self, instance, validated_data):
         departments = validated_data.pop("departments", None)
-        instance = super().update(instance, validated_data)
-        if departments is not None:
-            self._save_departments(instance, departments)
-        return instance
+        with transaction.atomic():
+            instance = super().update(instance, validated_data)
+            if departments is not None:
+                self._save_departments(instance, departments)
+            return instance
 
     @staticmethod
     def _save_departments(class_level, names):
-        from apps.academics.models import ClassDepartment
         for name in names:
-            ClassDepartment.objects.get_or_create(school=class_level.school, class_level=class_level, name=name)
+            department, _ = ClassDepartment.objects.get_or_create(
+                school=class_level.school, class_level=class_level, name__iexact=name,
+                defaults={"name": name, "is_active": True},
+            )
+            if not department.is_active:
+                department.is_active = True
+                department.save(update_fields=("is_active",))
+        submitted = {name.casefold() for name in names}
+        for department in class_level.departments.filter(is_active=True):
+            if department.name.casefold() not in submitted:
+                department.is_active = False
+                department.save(update_fields=("is_active",))
 
 
 class PromotionCriteriaSerializer(ValidatedModelSerializer):

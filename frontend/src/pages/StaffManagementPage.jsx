@@ -107,15 +107,16 @@ export default function StaffManagementPage({ navigate }) {
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
-    const reference = query.get('reference')
+    const reference = query.get('reference') || query.get('tx_ref')
     if (!reference || !selectedSchool?.school_id) return
     const body = {}
     if (query.get('transaction_id')) body.transaction_id = query.get('transaction_id')
     if (query.get('checkout_id')) body.checkout_id = query.get('checkout_id')
+    if (['cancelled', 'canceled'].includes(query.get('status')?.toLowerCase())) body.status = query.get('status').toLowerCase()
     apiRequest(`billing/payments/${encodeURIComponent(reference)}/`, { method: 'POST', body })
-      .then((payment) => { setMessage(payment.status === 'success' ? 'Staff seat purchase confirmed.' : 'Payment is still pending. Refresh this page in a moment to check again.'); return reload() })
+      .then((payment) => { setMessage(payment.status === 'success' ? 'Staff seat purchase confirmed.' : payment.status === 'cancelled' ? 'Checkout was cancelled. No staff seat was added.' : payment.status === 'failed' ? 'Payment failed. No staff seat was added.' : 'Payment is still pending verification. Refresh this page in a moment to check again.'); return reload() })
       .catch((requestError) => setError(requestError.message || 'Could not verify the staff seat payment.'))
-      .finally(() => { query.delete('reference'); query.delete('transaction_id'); query.delete('checkout_id'); const searchText = query.toString(); window.history.replaceState({}, '', `${window.location.pathname}${searchText ? `?${searchText}` : ''}`) })
+      .finally(() => { query.delete('reference'); query.delete('tx_ref'); query.delete('transaction_id'); query.delete('checkout_id'); query.delete('status'); const searchText = query.toString(); window.history.replaceState({}, '', `${window.location.pathname}${searchText ? `?${searchText}` : ''}`) })
   }, [selectedSchool?.school_id])
 
   async function chooseClass(value) {

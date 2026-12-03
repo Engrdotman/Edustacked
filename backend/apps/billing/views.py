@@ -518,9 +518,15 @@ class PaymentDetailView(SchoolBillingView):
             try:
                 if payment.provider == "flutterwave":
                     transaction_id = request.data.get("transaction_id") or payment.provider_transaction_id
+                    callback_status = str(request.data.get("status") or "").strip().lower()
                     if not transaction_id:
-                        raise serializers.ValidationError({"payment": "Flutterwave transaction ID is required to verify this checkout."})
-                    data = FlutterwaveProvider().verify(transaction_id)
+                        # Flutterwave's cancel redirect does not include a transaction_id.
+                        # Verify using our reference before updating the ledger.
+                        data = FlutterwaveProvider().verify_by_reference(payment.reference)
+                        if callback_status in {"cancelled", "canceled"} and data.get("status") != "success":
+                            data["status"] = "cancelled"
+                    else:
+                        data = FlutterwaveProvider().verify(transaction_id)
                 elif payment.provider == "bachs":
                     checkout_id = request.data.get("checkout_id") or payment.provider_transaction_id
                     data = BachsProvider().verify(checkout_id)
