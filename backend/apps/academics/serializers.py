@@ -102,10 +102,11 @@ class ClassDepartmentsField(serializers.Field):
 class ClassLevelSerializer(ValidatedModelSerializer):
     school = serializers.PrimaryKeyRelatedField(read_only=True)
     departments = ClassDepartmentsField(required=False)
+    department_options = serializers.SerializerMethodField()
 
     class Meta:
         model = ClassLevel
-        fields = ("id", "school", "name", "code", "category", "departments", "description", "is_active", "created_at", "updated_at")
+        fields = ("id", "school", "name", "code", "category", "departments", "department_options", "description", "is_active", "created_at", "updated_at")
         read_only_fields = ("id", "school", "created_at", "updated_at")
 
     def validate(self, attrs):
@@ -118,6 +119,13 @@ class ClassLevelSerializer(ValidatedModelSerializer):
         if has_departments and category != ClassLevel.Category.SENIOR_SECONDARY:
             raise serializers.ValidationError({"departments": "Departments can only be configured for senior-secondary classes."})
         return attrs
+
+    def get_department_options(self, obj):
+        return [
+            {"id": department.pk, "name": department.name}
+            for department in obj.departments.all()
+            if department.is_active
+        ]
 
     def create(self, validated_data):
         departments = validated_data.pop("departments", [])

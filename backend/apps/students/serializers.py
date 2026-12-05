@@ -3,7 +3,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Case, IntegerField, Value, When
 from rest_framework import serializers
 
-from apps.academics.models import AcademicSession, ClassArm, ClassLevel
+from apps.academics.models import AcademicSession, ClassArm, ClassDepartment, ClassLevel
 from apps.schools.tenancy import resolve_authorized_school
 
 from .models import (
@@ -41,11 +41,12 @@ def school_from_context(context):
 class StudentRosterSerializer(serializers.ModelSerializer):
     current_class = serializers.SerializerMethodField()
     current_arm = serializers.SerializerMethodField()
+    current_department = serializers.SerializerMethodField()
     current_enrollment_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Student
-        fields = ("id", "admission_number", "first_name", "middle_name", "last_name", "status", "current_class", "current_arm", "current_enrollment_status")
+        fields = ("id", "admission_number", "first_name", "middle_name", "last_name", "status", "current_class", "current_arm", "current_department", "current_enrollment_status")
         read_only_fields = fields
 
     def _current(self, obj):
@@ -57,7 +58,7 @@ class StudentRosterSerializer(serializers.ModelSerializer):
                 default=Value(1),
                 output_field=IntegerField(),
             ),
-        ).select_related("class_level", "class_arm").order_by(
+        ).select_related("class_level", "class_arm", "department").order_by(
             "status_priority", "-academic_session__start_date", "-pk",
         ).first()
 
@@ -68,6 +69,10 @@ class StudentRosterSerializer(serializers.ModelSerializer):
     def get_current_arm(self, obj):
         enrollment = self._current(obj)
         return enrollment.class_arm.name if enrollment else None
+
+    def get_current_department(self, obj):
+        enrollment = self._current(obj)
+        return enrollment.department.name if enrollment and enrollment.department_id else None
 
     def get_current_enrollment_status(self, obj):
         enrollment = self._current(obj)
@@ -84,6 +89,7 @@ class StudentManageSerializer(SafeModelSerializer):
     photo_present = serializers.SerializerMethodField()
     current_class = serializers.SerializerMethodField()
     current_arm = serializers.SerializerMethodField()
+    current_department = serializers.SerializerMethodField()
     current_enrollment_status = serializers.SerializerMethodField()
 
     class Meta:
@@ -92,7 +98,7 @@ class StudentManageSerializer(SafeModelSerializer):
             "id", "school", "admission_number", "first_name", "middle_name", "last_name",
             "date_of_birth", "gender", "photo_present", "email", "phone", "address",
             "admission_date", "status", "current_class", "current_arm",
-            "current_enrollment_status", "created_at", "updated_at",
+            "current_department", "current_enrollment_status", "created_at", "updated_at",
         )
         read_only_fields = ("id", "school", "admission_number", "photo_present", "created_at", "updated_at")
 
@@ -108,7 +114,7 @@ class StudentManageSerializer(SafeModelSerializer):
                 default=Value(1),
                 output_field=IntegerField(),
             ),
-        ).select_related("class_level", "class_arm").order_by(
+        ).select_related("class_level", "class_arm", "department").order_by(
             "status_priority", "-academic_session__start_date", "-pk",
         ).first()
 
@@ -119,6 +125,10 @@ class StudentManageSerializer(SafeModelSerializer):
     def get_current_arm(self, obj):
         enrollment = self._current_enrollment(obj)
         return enrollment.class_arm.name if enrollment else None
+
+    def get_current_department(self, obj):
+        enrollment = self._current_enrollment(obj)
+        return enrollment.department.name if enrollment and enrollment.department_id else None
 
     def get_current_enrollment_status(self, obj):
         enrollment = self._current_enrollment(obj)
@@ -172,6 +182,7 @@ class EnrollmentInputSerializer(serializers.Serializer):
     academic_session = serializers.PrimaryKeyRelatedField(queryset=AcademicSession.objects.none())
     class_level = serializers.PrimaryKeyRelatedField(queryset=ClassLevel.objects.none())
     class_arm = serializers.PrimaryKeyRelatedField(queryset=ClassArm.objects.none())
+    department = serializers.PrimaryKeyRelatedField(queryset=ClassDepartment.objects.none(), required=False, allow_null=True)
     enrollment_date = serializers.DateField(required=False)
     status = serializers.ChoiceField(choices=StudentEnrollment.Status.choices, default=StudentEnrollment.Status.PENDING)
 
@@ -182,10 +193,14 @@ class EnrollmentInputSerializer(serializers.Serializer):
             self.fields["academic_session"].queryset = AcademicSession.objects.filter(school=school)
             self.fields["class_level"].queryset = ClassLevel.objects.filter(school=school)
             self.fields["class_arm"].queryset = ClassArm.objects.filter(school=school)
+            self.fields["department"].queryset = ClassDepartment.objects.filter(school=school, is_active=True)
 
     def validate(self, attrs):
         if attrs["class_arm"].class_level_id != attrs["class_level"].pk:
             raise serializers.ValidationError({"class_arm": "The selected arm does not belong to the selected class."})
+        department = attrs.get("department")
+        if department and department.class_level_id != attrs["class_level"].pk:
+            raise serializers.ValidationError({"department": "Choose a department configured for the selected class."})
         if not attrs["class_level"].is_active or not attrs["class_arm"].is_active:
             raise serializers.ValidationError("Select an active class and class arm.")
         return attrs
@@ -203,6 +218,7 @@ class StudentAdmissionSerializer(serializers.Serializer):
             self.fields["enrollment"].fields["academic_session"].queryset = AcademicSession.objects.filter(school=school)
             self.fields["enrollment"].fields["class_level"].queryset = ClassLevel.objects.filter(school=school)
             self.fields["enrollment"].fields["class_arm"].queryset = ClassArm.objects.filter(school=school)
+            self.fields["enrollment"].fields["department"].queryset = ClassDepartment.objects.filter(school=school, is_active=True)
 
     def validate(self, attrs):
         primary_count = sum(1 for guardian in attrs.get("guardians", []) if guardian["is_primary_contact"])
@@ -339,13 +355,14 @@ class EnrollmentReadSerializer(serializers.ModelSerializer):
     academic_session_name = serializers.CharField(source="academic_session.name", read_only=True)
     class_name = serializers.CharField(source="class_level.name", read_only=True)
     class_arm_name = serializers.CharField(source="class_arm.name", read_only=True)
+    department_name = serializers.CharField(source="department.name", read_only=True, allow_null=True)
     previous_enrollment_id = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = StudentEnrollment
         fields = (
             "id", "student", "academic_session", "academic_session_name", "class_level", "class_name",
-            "class_arm", "class_arm_name", "enrollment_date", "status", "withdrawal_date",
+            "class_arm", "class_arm_name", "department", "department_name", "enrollment_date", "status", "withdrawal_date",
             "withdrawal_reason", "transfer_date", "transfer_reason", "previous_enrollment_id", "created_at",
         )
         read_only_fields = fields
@@ -357,13 +374,14 @@ class EnrollmentCreateSerializer(SafeModelSerializer):
     academic_session = serializers.PrimaryKeyRelatedField(queryset=AcademicSession.objects.none())
     class_level = serializers.PrimaryKeyRelatedField(queryset=ClassLevel.objects.none())
     class_arm = serializers.PrimaryKeyRelatedField(queryset=ClassArm.objects.none())
+    department = serializers.PrimaryKeyRelatedField(queryset=ClassDepartment.objects.none(), required=False, allow_null=True)
     withdrawal_date = serializers.DateField(required=False, allow_null=True)
     withdrawal_reason = serializers.CharField(required=False, allow_blank=True, max_length=300)
 
     class Meta:
         model = StudentEnrollment
         fields = (
-            "id", "school", "student", "academic_session", "class_level", "class_arm", "enrollment_date",
+            "id", "school", "student", "academic_session", "class_level", "class_arm", "department", "enrollment_date",
             "status", "withdrawal_date", "withdrawal_reason", "created_at", "updated_at",
         )
         read_only_fields = ("id", "school", "student", "created_at", "updated_at")
@@ -375,10 +393,14 @@ class EnrollmentCreateSerializer(SafeModelSerializer):
             self.fields["academic_session"].queryset = AcademicSession.objects.filter(school=school)
             self.fields["class_level"].queryset = ClassLevel.objects.filter(school=school)
             self.fields["class_arm"].queryset = ClassArm.objects.filter(school=school)
+            self.fields["department"].queryset = ClassDepartment.objects.filter(school=school, is_active=True)
 
     def validate(self, attrs):
         if attrs["class_arm"].class_level_id != attrs["class_level"].pk:
             raise serializers.ValidationError({"class_arm": "The selected arm does not belong to the selected class."})
+        department = attrs.get("department")
+        if department and department.class_level_id != attrs["class_level"].pk:
+            raise serializers.ValidationError({"department": "Choose a department configured for the selected class."})
         return attrs
 
     def create(self, validated_data):
@@ -408,6 +430,7 @@ class EnrollmentTransitionSerializer(serializers.Serializer):
 class EnrollmentTransferSerializer(serializers.Serializer):
     class_level = serializers.PrimaryKeyRelatedField(queryset=ClassLevel.objects.none())
     class_arm = serializers.PrimaryKeyRelatedField(queryset=ClassArm.objects.none())
+    department = serializers.PrimaryKeyRelatedField(queryset=ClassDepartment.objects.none(), required=False, allow_null=True)
     transfer_date = serializers.DateField()
     reason = serializers.CharField(max_length=300)
 
@@ -417,10 +440,14 @@ class EnrollmentTransferSerializer(serializers.Serializer):
             school = school_from_context(self.context)
             self.fields["class_level"].queryset = ClassLevel.objects.filter(school=school, is_active=True)
             self.fields["class_arm"].queryset = ClassArm.objects.filter(school=school, is_active=True)
+            self.fields["department"].queryset = ClassDepartment.objects.filter(school=school, is_active=True)
 
     def validate(self, attrs):
         if attrs["class_arm"].class_level_id != attrs["class_level"].pk:
             raise serializers.ValidationError({"class_arm": "The selected arm does not belong to the selected class."})
+        department = attrs.get("department")
+        if department and department.class_level_id != attrs["class_level"].pk:
+            raise serializers.ValidationError({"department": "Choose a department configured for the destination class."})
         return attrs
 
 

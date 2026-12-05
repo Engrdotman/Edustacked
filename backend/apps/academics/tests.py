@@ -170,6 +170,10 @@ class AcademicSetupApiTests(TestCase):
         }, format="json")
         self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
         self.assertEqual(created.data["departments"], ["Arts", "Science"])
+        self.assertEqual(
+            [option["name"] for option in created.data["department_options"]],
+            ["Arts", "Science"],
+        )
 
         updated = self.api("patch", f"/api/v1/academics/classes/{created.data['id']}/", {
             "departments": ["Science", "Commercial"],

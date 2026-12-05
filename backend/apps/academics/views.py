@@ -258,12 +258,12 @@ class TermDetailView(AcademicConfigMixin, RetrieveUpdateDestroyAPIView):
 
 
 class ClassLevelListCreateView(AcademicConfigMixin, ListCreateAPIView):
-    queryset = ClassLevel.objects.select_related("school")
+    queryset = ClassLevel.objects.select_related("school").prefetch_related("departments")
     serializer_class = ClassLevelSerializer
 
 
 class ClassLevelDetailView(AcademicConfigMixin, SafeDeactivateMixin, RetrieveUpdateDestroyAPIView):
-    queryset = ClassLevel.objects.select_related("school")
+    queryset = ClassLevel.objects.select_related("school").prefetch_related("departments")
     serializer_class = ClassLevelSerializer
     http_method_names = ("get", "patch", "delete", "head", "options")
 

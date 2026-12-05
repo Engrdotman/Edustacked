@@ -5,7 +5,7 @@ from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.academics.models import AcademicSession, ClassArm, ClassLevel
+from apps.academics.models import AcademicSession, ClassArm, ClassDepartment, ClassLevel
 from apps.schools.models import School, SchoolMembership
 from .models import Student, StudentEnrollment, StudentGuardian
 
@@ -95,6 +95,44 @@ class StudentManagementApiTests(TestCase):
         })
         self.assertEqual(invalid_after_student_create.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(Student.objects.filter(admission_number="N-003").exists())
+
+    def test_admission_department_is_optional_and_scoped_to_the_selected_class(self):
+        senior_class = ClassLevel.objects.create(
+            school=self.school, name="SS 1", code="SS1", category=ClassLevel.Category.SENIOR_SECONDARY,
+        )
+        senior_arm = ClassArm.objects.create(school=self.school, class_level=senior_class, name="A")
+        science = ClassDepartment.objects.create(school=self.school, class_level=senior_class, name="Science")
+        another_class = ClassLevel.objects.create(
+            school=self.school, name="SS 2", code="SS2", category=ClassLevel.Category.SENIOR_SECONDARY,
+        )
+        another_department = ClassDepartment.objects.create(
+            school=self.school, class_level=another_class, name="Arts",
+        )
+
+        admitted = self.admission("SS1-SCI-001", enrollment={
+            "academic_session": self.session.pk, "class_level": senior_class.pk,
+            "class_arm": senior_arm.pk, "department": science.pk,
+            "enrollment_date": "2026-09-01", "status": "active",
+        })
+        self.assertEqual(admitted.status_code, status.HTTP_201_CREATED, admitted.data)
+        enrollment = StudentEnrollment.objects.get(student_id=admitted.data["id"])
+        self.assertEqual(enrollment.department_id, science.pk)
+        self.assertEqual(admitted.data["current_department"], "Science")
+
+        omitted = self.admission("SS1-UNASSIGNED-001", enrollment={
+            "academic_session": self.session.pk, "class_level": senior_class.pk,
+            "class_arm": senior_arm.pk, "enrollment_date": "2026-09-01", "status": "pending",
+        })
+        self.assertEqual(omitted.status_code, status.HTTP_201_CREATED, omitted.data)
+        self.assertIsNone(StudentEnrollment.objects.get(student_id=omitted.data["id"]).department_id)
+
+        invalid = self.admission("SS1-WRONG-DEPT-001", enrollment={
+            "academic_session": self.session.pk, "class_level": senior_class.pk,
+            "class_arm": senior_arm.pk, "department": another_department.pk,
+            "enrollment_date": "2026-09-01", "status": "pending",
+        })
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST, invalid.data)
+        self.assertFalse(Student.objects.filter(admission_number="SS1-WRONG-DEPT-001").exists())
 
     def test_roles_tenant_scope_filters_and_soft_deactivation(self):
         student = self.enrolled_admission()

@@ -130,12 +130,56 @@ class ReportCardApiTests(TestCase):
         AssessmentResult.objects.filter(pk=self.result.pk).update(status=AssessmentResult.Status.DRAFT)
         card = self.generate()
         self.assertTrue(card["current"]["validation_errors"])
+        self.assertTrue(any(
+            "scores are still a draft" in item.lower()
+            for item in card["current"]["validation_errors"]
+        ))
         review = self.api("post", f"/api/v1/report-cards/{card['id']}/review/", {})
         self.assertEqual(review.status_code, status.HTTP_400_BAD_REQUEST)
         batch = self.api("post", "/api/v1/report-cards/generate-class/", {"academic_session": self.session.pk, "term": self.term.pk, "class_level": self.level.pk, "class_arm": self.arm.pk})
         self.assertEqual(batch.status_code, status.HTTP_200_OK, batch.data)
         self.assertEqual(batch.data["generated"], 1)
         self.assertEqual(batch.data["failed"], 0)
+
+    def test_submitted_result_blocker_says_it_is_awaiting_approval(self):
+        AssessmentResult.objects.filter(pk=self.result.pk).update(status=AssessmentResult.Status.SUBMITTED)
+
+        card = self.generate()
+
+        self.assertTrue(any("awaiting school approval" in item.lower() for item in card["current"]["validation_errors"]))
+
+    def test_missing_student_result_explains_score_entry_and_approval_steps(self):
+        AssessmentResult.objects.filter(pk=self.result.pk).delete()
+
+        card = self.generate()
+
+        self.assertTrue(any(
+            "no student result has been recorded" in item.lower()
+            and "enter scores" in item.lower()
+            for item in card["current"]["validation_errors"]
+        ))
+
+    def test_approved_result_survives_replacement_enrollment_in_same_class_session(self):
+        transfer_date = date(2026, 10, 1)
+        self.enrollment.status = StudentEnrollment.Status.TRANSFERRED
+        self.enrollment.transfer_date = transfer_date
+        self.enrollment.transfer_reason = "Enrollment record corrected"
+        self.enrollment.save(update_fields=("status", "transfer_date", "transfer_reason"))
+        replacement_enrollment = StudentEnrollment.objects.create(
+            school=self.school,
+            student=self.student,
+            academic_session=self.session,
+            class_level=self.level,
+            class_arm=self.arm,
+            enrollment_date=transfer_date,
+            status=StudentEnrollment.Status.ACTIVE,
+            previous_enrollment=self.enrollment,
+        )
+
+        snapshot, errors = build_report_snapshot(replacement_enrollment, self.term)
+
+        self.assertFalse(errors)
+        self.assertEqual(snapshot["subjects"][0]["total"], "85.50")
 
     def test_draft_plan_explains_why_report_card_cannot_use_it(self):
         AssessmentPlan.objects.filter(pk=self.plan.pk).update(status=AssessmentPlan.Status.DRAFT)

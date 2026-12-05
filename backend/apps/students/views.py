@@ -222,7 +222,7 @@ class StudentGuardianDetailView(StudentViewMixin, RetrieveUpdateAPIView):
 
 
 class StudentEnrollmentListCreateView(StudentViewMixin, ListCreateAPIView):
-    queryset = StudentEnrollment.objects.select_related("academic_session", "class_level", "class_arm")
+    queryset = StudentEnrollment.objects.select_related("academic_session", "class_level", "class_arm", "department")
     student_permissions = {"GET": "students.view", "POST": "students.enroll"}
 
     def get_student(self):
@@ -250,7 +250,7 @@ class StudentEnrollmentListCreateView(StudentViewMixin, ListCreateAPIView):
 
 
 class EnrollmentDetailView(StudentViewMixin, RetrieveAPIView):
-    queryset = StudentEnrollment.objects.select_related("academic_session", "class_level", "class_arm")
+    queryset = StudentEnrollment.objects.select_related("academic_session", "class_level", "class_arm", "department")
     serializer_class = EnrollmentReadSerializer
     student_permissions = {"GET": "students.view"}
 
@@ -303,6 +303,7 @@ class EnrollmentTransferView(StudentViewMixin, APIView):
                 new = StudentEnrollment.objects.create(
                     school=school, student=current.student, academic_session=current.academic_session,
                     class_level=data["class_level"], class_arm=data["class_arm"],
+                    department=data.get("department"),
                     enrollment_date=data["transfer_date"], status=StudentEnrollment.Status.ACTIVE,
                     previous_enrollment=current,
                 )

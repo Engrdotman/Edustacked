@@ -8,7 +8,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from apps.academics.models import AcademicSession, ClassArm, ClassLevel
+from apps.academics.models import AcademicSession, ClassArm, ClassDepartment, ClassLevel
 from apps.schools.models import School
 
 
@@ -169,6 +169,9 @@ class StudentEnrollment(models.Model):
     academic_session = models.ForeignKey(AcademicSession, on_delete=models.PROTECT, related_name="student_enrollments")
     class_level = models.ForeignKey(ClassLevel, on_delete=models.PROTECT, related_name="student_enrollments")
     class_arm = models.ForeignKey(ClassArm, on_delete=models.PROTECT, related_name="student_enrollments")
+    department = models.ForeignKey(
+        ClassDepartment, null=True, blank=True, on_delete=models.PROTECT, related_name="student_enrollments",
+    )
     enrollment_date = models.DateField(default=timezone.localdate)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     withdrawal_date = models.DateField(null=True, blank=True)
@@ -216,6 +219,10 @@ class StudentEnrollment(models.Model):
                 raise ValidationError({field: f"The selected {field.replace('_', ' ')} belongs to another school."})
         if self.class_arm_id and self.class_level_id and self.class_arm.class_level_id != self.class_level_id:
             raise ValidationError({"class_arm": "The selected arm does not belong to the selected class."})
+        if self.department_id and self.class_level_id and self.department.class_level_id != self.class_level_id:
+            raise ValidationError({"department": "The selected department does not belong to this class."})
+        if self.department_id and self.school_id and self.department.school_id != self.school_id:
+            raise ValidationError({"department": "The selected department belongs to another school."})
         if self.class_level_id and not self.class_level.is_active:
             raise ValidationError({"class_level": "Students can only be enrolled in an active class."})
         if self.class_arm_id and not self.class_arm.is_active:
@@ -254,7 +261,7 @@ class StudentEnrollment(models.Model):
         previous_state = type(self).objects.filter(pk=self.pk).first()
         if not previous_state:
             return
-        immutable_fields = ("school_id", "student_id", "academic_session_id", "class_level_id", "class_arm_id", "enrollment_date", "previous_enrollment_id")
+        immutable_fields = ("school_id", "student_id", "academic_session_id", "class_level_id", "class_arm_id", "department_id", "enrollment_date", "previous_enrollment_id")
         changed = any(getattr(previous_state, field) != getattr(self, field) for field in immutable_fields)
         if previous_state.status in (self.Status.COMPLETED, self.Status.WITHDRAWN, self.Status.TRANSFERRED):
             if changed or self.status != previous_state.status:

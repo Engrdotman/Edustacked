@@ -51,12 +51,42 @@ def _subject_data(enrollment, subject, term, plans, cohort_enrollment_ids, teach
     for plan in subject_plans:
         result = AssessmentResult.objects.filter(
             school=enrollment.school, plan=plan, student=enrollment.student,
-            enrollment=enrollment, status=AssessmentResult.Status.APPROVED,
+            # Results belong to the student and assessment plan. Do not require
+            # the exact enrollment row: a valid replacement/rollover enrollment
+            # in the same session, class, and arm can represent the same term.
+            # The result model validates that its enrollment matches this plan's
+            # student/session/class/arm, and the report's plan lookup already
+            # matches those same dimensions.
+            enrollment__school=enrollment.school,
+            enrollment__student=enrollment.student,
+            enrollment__academic_session=enrollment.academic_session,
+            enrollment__class_level=enrollment.class_level,
+            enrollment__class_arm=enrollment.class_arm,
+            status=AssessmentResult.Status.APPROVED,
         ).prefetch_related("scores__plan_component__component").first()
         if result:
             approved.append((plan, result))
     if not approved:
-        return None, f"No approved result exists for {subject.name}."
+        existing_results = list(AssessmentResult.objects.filter(
+            school=enrollment.school,
+            plan__in=subject_plans,
+            student=enrollment.student,
+        ).values_list("status", flat=True))
+        if AssessmentResult.Status.SUBMITTED in existing_results:
+            return None, (
+                f"{subject.name} scores have been submitted and are awaiting school approval. "
+                "Approve the result in Assessments & results, then refresh this report-card draft."
+            )
+        if AssessmentResult.Status.DRAFT in existing_results:
+            return None, (
+                f"{subject.name} scores are still a draft. Complete all required scores, submit "
+                "the result in Assessments & results, obtain school approval, then refresh this report-card draft."
+            )
+        return None, (
+            f"A published assessment plan exists for {subject.name}, but no student result has been "
+            "recorded and approved yet. Enter scores in Assessments & results, submit them for approval, "
+            "then refresh this report-card draft."
+        )
     if len(approved) > 1:
         return None, f"More than one approved assessment plan exists for {subject.name}; term-level aggregation is not configured."
     plan, result = approved[0]
