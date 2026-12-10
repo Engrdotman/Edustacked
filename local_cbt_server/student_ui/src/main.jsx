@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import './theme.css';
 
 const API = '/local/api/v1';
 const tokenKey = 'edustacked.localcbt.token';

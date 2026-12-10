@@ -1,0 +1,404 @@
+/* EDUstacked shared visual system */
+:root {
+  --palette-cloud: #d1dbe4;
+  --palette-mist: #a3b7ca;
+  --palette-slate: #7593af;
+  --palette-steel: #476f95;
+  --palette-navy: #194a7a;
+  --palette-teal: rgb(29, 155, 178);
+  --brand-accent: var(--palette-steel);
+  --palette-ink: var(--palette-navy);
+  --palette-blue: var(--palette-steel);
+  --palette-mint: var(--palette-teal);
+  --palette-paper: #f6f8fb;
+  --palette-line: var(--palette-cloud);
+  --palette-soft: #edf2f6;
+  --palette-blue-soft: #e7eef5;
+  --palette-gradient: linear-gradient(115deg, rgb(29, 155, 178), rgb(255, 255, 255));
+  --theme-shadow: 0 12px 32px rgba(25, 74, 122, .08);
+  color-scheme: light;
+}
+
+body {
+  color: var(--palette-ink);
+  background: var(--palette-paper);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.company-site :focus-visible {
+  outline: 3px solid rgba(29, 155, 178, .52);
+  outline-offset: 2px;
+}
+
+/* Shared page canvas and brand treatments */
+.app-page,
+.platform-page,
+.onboarding-page,
+.school-dashboard,
+.auth-page {
+  color: var(--palette-ink);
+  background: var(--palette-paper);
+}
+
+.app-page .app-topbar,
+.platform-page .app-topbar,
+.dashboard-topbar {
+  border-color: var(--palette-line);
+  background: rgba(255, 255, 255, .92);
+  backdrop-filter: blur(12px);
+}
+
+.brand-mark,
+.app-page .brand-mark,
+.platform-page .brand-mark {
+  background: linear-gradient(145deg, var(--palette-navy), var(--palette-steel) 68%, var(--palette-teal));
+  box-shadow: 0 8px 20px rgba(25, 74, 122, .2), inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+
+.app-content .eyebrow,
+.app-content .panel-kicker,
+.dashboard-content > .panel-kicker,
+.platform-header,
+.company-text-cta,
+.company-feature-number,
+.company-feature-availability {
+  color: var(--palette-steel);
+}
+
+.app-content .app-heading,
+.app-content h1,
+.app-content h2,
+.platform-content h1,
+.platform-content h2,
+.onboarding-content h1,
+.onboarding-content h2,
+.dashboard-content h1,
+.dashboard-panel h2,
+.dashboard-kpi strong {
+  color: var(--palette-ink);
+}
+
+.app-content .intro,
+.app-content .intro strong,
+.dashboard-subtitle,
+.dashboard-empty,
+.dashboard-footer {
+  color: #526a81;
+}
+
+/* Buttons and controls */
+.primary-button,
+.company-button-primary,
+.app-page .primary-button,
+.platform-page .primary-button,
+.onboarding-page .primary-button,
+.dashboard-content .primary-button,
+.parent-portal-page .primary-button {
+  border-color: var(--palette-navy);
+  color: #fff;
+  background: var(--palette-navy);
+  box-shadow: 0 5px 14px rgba(25, 74, 122, .16);
+}
+
+.primary-button:hover:not(:disabled),
+.company-button-primary:hover:not(:disabled),
+.app-page .primary-button:hover:not(:disabled),
+.platform-page .primary-button:hover:not(:disabled),
+.onboarding-page .primary-button:hover:not(:disabled),
+.dashboard-content .primary-button:hover:not(:disabled) {
+  background: #123b64;
+}
+
+.secondary-button,
+.company-button-secondary,
+.app-page .secondary-button,
+.platform-page .secondary-button,
+.onboarding-page .secondary-button,
+.dashboard-content .secondary-button {
+  border-color: var(--palette-cloud);
+  color: var(--palette-navy);
+  background: #fff;
+}
+
+.secondary-button:hover:not(:disabled),
+.company-button-secondary:hover:not(:disabled),
+.app-page .secondary-button:hover:not(:disabled),
+.platform-page .secondary-button:hover:not(:disabled),
+.onboarding-page .secondary-button:hover:not(:disabled),
+.dashboard-content .secondary-button:hover:not(:disabled) {
+  border-color: var(--palette-slate);
+  background: var(--palette-blue-soft);
+}
+
+.text-button,
+.signin-text-button,
+.app-page .text-button,
+.platform-page .text-button,
+.onboarding-page .text-button,
+.dashboard-content .text-button,
+.platform-credit-audit-details summary {
+  color: var(--palette-steel);
+}
+
+.app-page :is(input, select, textarea),
+.platform-page :is(input, select, textarea),
+.onboarding-page :is(input, select, textarea),
+.dashboard-content :is(input, select, textarea),
+.auth-form :is(input, select, textarea) {
+  border-color: var(--palette-cloud);
+  color: var(--palette-ink);
+  background-color: #fff;
+}
+
+.app-page :is(input, select, textarea):focus,
+.platform-page :is(input, select, textarea):focus,
+.onboarding-page :is(input, select, textarea):focus,
+.dashboard-content :is(input, select, textarea):focus,
+.auth-form :is(input, select, textarea):focus {
+  border-color: var(--palette-steel);
+  outline-color: rgba(29, 155, 178, .3);
+}
+
+/* Cards, tables and dashboard surfaces */
+.app-page :is(.access-panel, .academic-panel, .academic-copy-card, .attendance-panel,
+  .assessment-panel, .report-card-panel, .reports-panel, .billing-overview, .billing-panel,
+  .parent-panel, .cbt-panel, .membership-directory, .student-form, .student-list,
+  .student-profile, .settings-card, .platform-school-card, .platform-audit-list article,
+  .platform-detail-grid > div, .onboarding-step),
+.dashboard-kpi,
+.dashboard-panel,
+.auth-card {
+  border-color: var(--palette-line);
+  background: #fff;
+  box-shadow: var(--theme-shadow);
+}
+
+.app-page :is(.panel-kicker, .dashboard-onboarding-link, .academic-panel h3,
+  .academic-form h3, .assessment-panel h2, .report-card-panel h2, .reports-panel h2,
+  .billing-panel h2, .parent-panel h2, .cbt-panel h2),
+.platform-content h2,
+.onboarding-content h2 {
+  color: var(--palette-navy);
+}
+
+.app-page table th,
+.platform-page table th {
+  color: #fff;
+  background: var(--palette-navy);
+}
+
+.app-page table td,
+.platform-page table td,
+.billing-history > div,
+.parent-table-wrap th,
+.parent-table-wrap td {
+  border-color: var(--palette-line);
+}
+
+.dashboard-sidebar {
+  color: #fff;
+  background: linear-gradient(180deg, #194a7a 0%, #315f88 72%, #476f95 100%);
+  scrollbar-color: #7593af #194a7a;
+}
+
+.dashboard-sidebar .brand-mark {
+  border-color: rgba(255, 255, 255, .28);
+  background: linear-gradient(145deg, #476f95, #1d9bb2);
+}
+
+.dashboard-nav:hover,
+.dashboard-nav.active {
+  color: #fff;
+  background: rgba(255, 255, 255, .16);
+}
+
+.dashboard-nav:focus-visible {
+  outline-color: #a3b7ca;
+}
+
+.dashboard-class-list button,
+.dashboard-activity,
+.dashboard-quick-actions button {
+  border-color: var(--palette-line);
+  color: var(--palette-navy);
+  background: #fff;
+}
+
+.dashboard-class-list button:hover,
+.dashboard-activity:hover,
+.dashboard-quick-actions button:hover {
+  border-color: var(--palette-slate);
+  color: var(--palette-navy);
+  background: var(--palette-blue-soft);
+}
+
+.dashboard-bar {
+  background: var(--palette-blue-soft);
+}
+
+.dashboard-bar i,
+.onboarding-progress-track i,
+.sms-progress i {
+  background: linear-gradient(90deg, var(--palette-navy), var(--palette-steel), var(--palette-teal));
+}
+
+/* Sign-in, onboarding, parent and public pages */
+.auth-page,
+.platform-auth-page {
+  background: var(--palette-gradient);
+}
+
+.auth-card {
+  border-radius: 20px;
+}
+
+.auth-form label,
+.school-picker > span,
+.auth-card h1,
+.auth-card .eyebrow,
+.signin-text-button {
+  color: var(--palette-navy);
+}
+
+.auth-form input,
+.school-picker select {
+  border-color: var(--palette-cloud);
+  color: var(--palette-ink);
+}
+
+.onboarding-page {
+  background: var(--palette-gradient);
+}
+
+.parent-panel,
+.parent-panel h2,
+.parent-profile-panel > div,
+.parent-profile-form label,
+.announcement-form label {
+  color: var(--palette-navy);
+}
+
+.parent-fees-entry,
+.parent-attendance-stats > div,
+.parent-announcements article {
+  border-color: var(--palette-cloud);
+  background: var(--palette-blue-soft);
+}
+
+.parent-fees-entry strong,
+.parent-student-summary h3,
+.parent-announcements h3,
+.parent-table-wrap th {
+  color: var(--palette-navy);
+}
+
+.company-site {
+  --company-ink: #194a7a;
+  --company-green: #194a7a;
+  --company-accent: #476f95;
+  --company-muted: #526a81;
+  --company-line: #d1dbe4;
+  --company-pale: #edf2f6;
+  color: var(--palette-ink);
+  background: #fff;
+}
+
+.company-header {
+  background: linear-gradient(112deg, #194a7a 0%, #476f95 62%, #1d9bb2 100%);
+}
+
+.company-header .brand-mark {
+  background: linear-gradient(145deg, #476f95, #1d9bb2);
+}
+
+.company-hero {
+  background-image: var(--palette-gradient);
+  background-color: #fff;
+}
+
+.company-hero h1,
+.company-hero h1 em,
+.company-section-heading h2,
+.company-feature-card h3,
+.company-step-card h3,
+.company-purpose-details > summary {
+  color: var(--palette-navy);
+}
+
+.company-hero h1 em,
+.company-site a:not(.company-button):hover,
+.company-text-cta,
+.feature-number,
+.feature-availability {
+  color: var(--palette-steel);
+}
+
+.company-kicker > span {
+  background: var(--palette-teal);
+  box-shadow: 0 0 0 4px rgba(29, 155, 178, .14);
+}
+
+.company-button-primary {
+  color: #fff;
+  background: var(--palette-navy);
+}
+
+.company-nav-cta {
+  border-color: var(--palette-mist);
+  color: #fff;
+  background: var(--palette-steel);
+}
+
+.company-nav-cta:hover:not(:disabled) {
+  color: #fff;
+  background: var(--palette-navy);
+}
+
+.company-feature-card,
+.company-step-card,
+.company-purpose-details {
+  border-color: var(--palette-line);
+  background: #fff;
+  box-shadow: var(--theme-shadow);
+}
+
+.company-feature-card:hover,
+.company-step-card:hover {
+  border-color: var(--palette-slate);
+  box-shadow: 0 16px 38px rgba(25, 74, 122, .12);
+}
+
+.company-grid-toggle {
+  border-color: var(--palette-line);
+  color: var(--palette-navy);
+  background: var(--palette-blue-soft);
+}
+
+.company-grid-toggle:hover {
+  border-color: var(--palette-steel);
+  background: #dbe6ef;
+}
+
+/* Preserve distinct success, warning and error colors while harmonizing notices. */
+.form-success,
+.success-message {
+  border-color: #b9ddd0;
+}
+
+.form-error,
+.error-message {
+  border-color: #efc4bd;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

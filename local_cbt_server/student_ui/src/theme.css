@@ -1,0 +1,143 @@
+/* EDUstacked offline CBT interface theme */
+:root {
+  --cbt-cloud: #d1dbe4;
+  --cbt-mist: #a3b7ca;
+  --cbt-slate: #7593af;
+  --cbt-steel: #476f95;
+  --cbt-navy: #194a7a;
+  --cbt-teal: rgb(29, 155, 178);
+  --cbt-paper: #f6f8fb;
+  --cbt-soft: #e7eef5;
+  --cbt-gradient: linear-gradient(115deg, rgb(29, 155, 178), rgb(255, 255, 255));
+  color-scheme: light;
+}
+
+body {
+  color: var(--cbt-navy);
+  background: var(--cbt-paper);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid rgba(29, 155, 178, .45);
+  outline-offset: 2px;
+}
+
+button {
+  background: var(--cbt-navy);
+}
+
+.login-shell {
+  background: var(--cbt-gradient);
+}
+
+.login-card,
+.exam-card,
+.instructions,
+.question-nav,
+.question-card {
+  border-color: var(--cbt-cloud);
+  box-shadow: 0 14px 36px rgba(25, 74, 122, .09);
+}
+
+.brand-mark {
+  background: linear-gradient(145deg, var(--cbt-navy), var(--cbt-steel) 70%, var(--cbt-teal));
+  box-shadow: 0 8px 18px rgba(25, 74, 122, .2);
+}
+
+.eyebrow {
+  color: var(--cbt-steel);
+}
+
+.muted,
+.top-actions,
+.exam-top p:last-child,
+.progress-line {
+  color: #526a81;
+}
+
+.login-card input,
+.question-card textarea {
+  border-color: var(--cbt-cloud);
+  color: var(--cbt-navy);
+}
+
+.login-card input:focus,
+.question-card textarea:focus {
+  border-color: var(--cbt-steel);
+  box-shadow: 0 0 0 3px rgba(29, 155, 178, .18);
+}
+
+.topbar,
+.exam-top {
+  border-color: var(--cbt-cloud);
+}
+
+.quiet {
+  color: var(--cbt-steel);
+}
+
+.content h1,
+.exam-top h1,
+.exam-card h2,
+.question-card h2 {
+  color: var(--cbt-navy);
+}
+
+.exam-shell {
+  background: var(--cbt-paper);
+}
+
+.question-nav button {
+  color: var(--cbt-navy);
+  background: var(--cbt-soft);
+}
+
+.question-nav button.selected {
+  color: #fff;
+  background: var(--cbt-navy);
+}
+
+.question-nav button.answered:not(.selected),
+.timer {
+  color: var(--cbt-navy);
+  background: #dfe9f1;
+}
+
+.option {
+  border-color: var(--cbt-cloud);
+}
+
+.option:has(input:checked) {
+  border-color: var(--cbt-steel);
+  background: var(--cbt-soft);
+}
+
+.option input {
+  accent-color: var(--cbt-navy);
+}
+
+.secondary {
+  color: var(--cbt-navy);
+  background: var(--cbt-soft);
+}
+
+.network.good {
+  color: #256447;
+  background: #e6f4eb;
+}
+
+.timer.urgent {
+  color: #a14221;
+  background: #fff0e8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
