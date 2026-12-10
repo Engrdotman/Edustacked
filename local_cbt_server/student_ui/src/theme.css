@@ -1,20 +1,31 @@
 /* EDUstacked offline CBT interface theme */
 :root {
-  --cbt-cloud: #d1dbe4;
-  --cbt-mist: #a3b7ca;
+  --cbt-cloud: #d7e3fc;
+  --cbt-mist: #abc4ff;
   --cbt-slate: #7593af;
   --cbt-steel: #476f95;
   --cbt-navy: #194a7a;
   --cbt-teal: rgb(29, 155, 178);
-  --cbt-paper: #f6f8fb;
-  --cbt-soft: #e7eef5;
-  --cbt-gradient: linear-gradient(115deg, rgb(29, 155, 178), rgb(255, 255, 255));
+  --cbt-paper: #edf2fa;
+  --cbt-soft: #ccdbfd;
+  --cbt-blue-soft: #c1d3fe;
+  --cbt-gradient: linear-gradient(115deg, #edf2fa, #d7e3fc);
   color-scheme: light;
 }
 
 body {
   color: var(--cbt-navy);
   background: var(--cbt-paper);
+}
+
+.brand-mark {
+  display: none !important;
+}
+
+.login-card > .brand-name {
+  color: var(--cbt-navy);
+  font: 800 18px Manrope, sans-serif;
+  letter-spacing: -.04em;
 }
 
 button:focus-visible,
@@ -102,7 +113,7 @@ button {
 .question-nav button.answered:not(.selected),
 .timer {
   color: var(--cbt-navy);
-  background: #dfe9f1;
+  background: var(--cbt-blue-soft);
 }
 
 .option {

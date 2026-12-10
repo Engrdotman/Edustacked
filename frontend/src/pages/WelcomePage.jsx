@@ -77,11 +77,11 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
   const [showAllFeatures, setShowAllFeatures] = useState(false)
   const [showAllSteps, setShowAllSteps] = useState(false)
   const heroSlides = [
-    { type: 'dashboard', label: 'School dashboard', title: 'See your workspace' },
     { type: 'image', label: 'Campus life', title: 'Students learning', image: '/images/sunny-hillside-school-campus.webp', thumbnail: '/images/sunny-hillside-school-campus-thumb.webp', alt: 'Students studying together on a sunny school campus in Nigeria' },
     { type: 'image', label: 'Teaching & learning', title: 'Classroom moments', image: '/images/pexels-ron-lach-10638065.webp', thumbnail: '/images/pexels-ron-lach-10638065-thumb.webp', alt: 'Students engaged in collaborative learning activities' },
     { type: 'image', label: 'School community', title: 'Growing together', image: '/images/pexels-ron-lach-10638070.webp', thumbnail: '/images/pexels-ron-lach-10638070-thumb.webp', alt: 'Educational environment fostering student growth and development' },
     { type: 'image', label: 'Learning spaces', title: 'Modern education', image: '/images/pexels-kwakugriffn-14554003.webp', thumbnail: '/images/pexels-kwakugriffn-14554003-thumb.webp', alt: 'Contemporary learning spaces supporting educational excellence' },
+    { type: 'dashboard', label: 'School dashboard', title: 'See your workspace' },
   ]
   const visibleFeatures = showAllFeatures ? productFeatures : productFeatures.slice(0, 4)
   const visibleSteps = showAllSteps ? getStartedSteps : getStartedSteps.slice(0, 4)
@@ -119,7 +119,7 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
       </nav>
     </header>
 
-    <section className="company-hero" aria-labelledby="company-hero-title"><div className="company-hero-copy"><p className="company-kicker">SCHOOL MANAGEMENT, MADE CLEARER</p><h1 id="company-hero-title">More time for the work that <em>moves schools forward.</em></h1><p className="company-hero-description">EDUstacked is a school management workspace for owners, principals, administrators, and teachers across Nigeria. Bring everyday school records and academic workflows into one organized place.</p>
+    <section className="company-hero" aria-labelledby="company-hero-title"><div className="company-hero-copy"><p className="company-kicker">SCHOOL MANAGEMENT, MADE CLEARER</p><h1 id="company-hero-title">More room for<br /><em>what matters.</em></h1><p className="company-hero-description">One connected workspace for school records, academics, attendance, staff, and reports—so your team can spend more time supporting students.</p>
       <div className="company-hero-actions"><button className="company-button company-button-primary" onClick={onSignup}>Register Your School <span aria-hidden="true">↗</span></button><a className="company-button company-button-secondary" href="#explore">Explore the Platform <span aria-hidden="true">↓</span></a></div>
       <button className="company-demo-link" onClick={() => goTo('contact')}>Prefer a walkthrough? <span>Request a demo →</span></button>
       <button className="company-training-link" onClick={() => goTo('assisted-onboarding')}>Need help training your staff? <span>See one-time training from ₦15,000 →</span></button>
