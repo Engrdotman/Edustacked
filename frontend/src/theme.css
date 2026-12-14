@@ -735,6 +735,76 @@ textarea:focus-visible,
 .company-site .footer-legal { color: var(--palette-mist); }
 .company-site .footer-legal { border-color: rgba(215,227,252,.24); }
 
+/* Align the dashboard header with its content and let actions shrink safely. */
+.app-page > .app-topbar {
+  width: 100%;
+  max-width: 1280px;
+  min-width: 0;
+  margin-inline: auto;
+  gap: clamp(10px, 2vw, 18px);
+}
+.app-page > .app-topbar > .brand { flex: 0 1 auto; min-width: 0; }
+.app-page > .app-topbar > .text-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(42vw, 220px);
+  margin-left: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.app-page > .app-topbar > nav {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Keep loading feedback on-brand without a logo or a branded loading label. */
+.loading-screen {
+  background:
+    radial-gradient(ellipse at 50% 22%, rgba(171,196,255,.42), transparent 46%),
+    linear-gradient(135deg, var(--palette-paper), var(--palette-cloud));
+}
+.loading-card {
+  display: grid;
+  width: min(100%, 340px);
+  height: auto;
+  justify-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 32px 28px;
+  border: 1px solid var(--palette-line);
+  border-radius: 20px;
+  background: rgba(255,255,255,.9);
+  box-shadow: var(--theme-shadow);
+}
+.loading-spinner {
+  width: 44px;
+  height: 44px;
+  border: 4px solid var(--palette-cloud);
+  border-top-color: var(--palette-navy);
+  border-right-color: var(--palette-steel);
+  border-radius: 50%;
+  animation: theme-loading-spin .9s linear infinite;
+}
+.loading-message {
+  min-height: 0;
+  color: var(--palette-navy);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+@keyframes theme-loading-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 760px) {
+  .app-page > .app-topbar > .text-button {
+    max-width: min(42vw, 180px);
+  }
+  .app-page > .app-topbar > nav { gap: 6px 10px; }
+}
+
 /* Keep auth pages within the viewport; long forms scroll inside the right panel. */
 @media (min-width: 761px) {
   .auth-page-split {
