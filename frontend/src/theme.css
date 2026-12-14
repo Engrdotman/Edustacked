@@ -828,15 +828,17 @@ textarea:focus-visible,
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-color: var(--palette-slate) var(--palette-paper);
+    scrollbar-color: var(--palette-slate) var(--palette-paper); 
   }
   .auth-page-login > .auth-panel {
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
+    background-color:white;
   }
   .auth-page-login .auth-card-login { margin-block: auto; }
-  .auth-page-signup > .auth-panel-signup { display: block; }
+  .auth-page-signup > .auth-panel-signup { display: block;
+  background: white; }
 }
 
 @media (max-width: 760px) {
@@ -845,10 +847,7 @@ textarea:focus-visible,
   .company-nav .company-nav-cta { border-color: var(--palette-mist); color: var(--palette-navy); background: var(--palette-mist); }
   .company-hero {
     min-height: auto;
-    background-image:
-      linear-gradient(180deg, rgba(237,242,250,.97), rgba(237,242,250,.9) 48%, rgba(215,227,252,.76)),
-      url('https://images.pexels.com/photos/8926835/pexels-photo-8926835.jpeg');
-    background-position: center, 58% center;
+    
   }
   .company-hero::after { inset: 0 0 42% 0; opacity: .07; }
   .company-hero h1 { font-size: clamp(42px, 12vw, 64px); }
