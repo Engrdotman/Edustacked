@@ -63,11 +63,10 @@ h1 em { color: #1486a8; font-weight: 500; }.intro { max-width: 440px; color: #76
 }
 
 .app-content > .action-feedback { display: grid; gap: 6px; }
-.app-page { min-height: 100vh; padding: 0 7.2%; background: #f2f1ed; }
-.app-topbar { height: 84px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #d9d9e0; }
+.app-page { min-height: 100vh; background: #f2f1ed; width: 100%; }
+.app-topbar { height: 84px; ; display: flex; align-items: center; justify-content: space-between; border-bottom: 7px solid #d9d9e0; width: 100%; }
 .app-content { width: min(100%, 920px); margin: 0 auto; padding: 70px 0; }
 .app-content .eyebrow { font-size: 10px; letter-spacing: .16em; }
-.status-dot-online { background: #4d8b62; box-shadow: 0 0 0 4px #e6f7f3; }
 .app-heading { margin-top: 24px; }
 .app-content .intro strong { color: #454b72; }
 .access-panel { display: grid; gap: 22px; margin-top: 46px; padding: 26px; border: 1px solid #d9d9e0; border-radius: 12px; background: #fff; }
@@ -580,7 +579,7 @@ button.attendance-register-row:hover { border-color:#83a989; background:#f6faf6;
 .signup-card .auth-form .password-field + label { margin-top:20px; }
 .signup-card .auth-form textarea { resize:vertical; }
 .signup-section-title { grid-column:1 / -1; margin-top:18px; padding-top:14px; border-top:1px solid #e6ece6; color:#203c2c; font-size:15px; font-weight:750; }
-.onboarding-page { min-height:100vh; background:#e6f7f3; }
+.onboarding-page { min-height:100vh; background: var(--palette-navy); }
 .onboarding-content { width:min(100% - 32px, 960px); margin:0 auto; padding:32px 0 56px; }
 .onboarding-content > h1 { color:#203c2c; font-size:32px; }
 .onboarding-progress,.onboarding-step,.platform-school-card { border:1px solid #dfe8df; border-radius:10px; background:#fff; }
@@ -630,7 +629,7 @@ button.attendance-register-row:hover { border-color:#83a989; background:#f6faf6;
 .company-button-secondary { border-color:#cfdccf; color:var(--company-green); background:#fff; }
 .company-nav-cta { min-height:42px; padding:10px 14px; border-color:#8be1d4; color:#243850; background:#8be1d4; font-size:12px; }
 .company-nav-cta:hover:not(:disabled) { color:#243850; background:#b6f1e8; }
-.company-menu-toggle { display:none; color:#fff; }
+.company-menu-toggle { display:none; background: #147f9b;}
 .company-menu-toggle .menu-icon { display:grid; gap:4px; width:18px; }
 .company-menu-toggle .menu-icon i { display:block; width:18px; height:2px; border-radius:2px; background:currentColor; transition:transform .18s ease,opacity .18s ease; }
 .company-menu-toggle .menu-icon.is-open i:first-child { transform:translateY(6px) rotate(45deg); }

@@ -38,7 +38,6 @@ textarea:focus-visible,
 /* Shared page canvas and brand treatments */
 .app-page,
 .platform-page,
-.onboarding-page,
 .school-dashboard,
 .auth-page {
   color: var(--palette-ink);
@@ -49,15 +48,14 @@ textarea:focus-visible,
 .platform-page .app-topbar,
 .dashboard-topbar {
   border-color: var(--palette-line);
-  background: rgba(255, 255, 255, .92);
-  backdrop-filter: blur(12px);
+  padding: 0 clamp(12px, 2vw, 24px);
 }
 
 .brand-mark,
 .app-page .brand-mark,
 .platform-page .brand-mark {
   background: linear-gradient(145deg, var(--palette-navy), var(--palette-steel) 68%, var(--palette-teal));
-  box-shadow: 0 8px 20px rgba(25, 74, 122, .2), inset 0 1px 0 rgba(255, 255, 255, .2);
+  box-shadow: 0 8px 20px rgba(134, 177, 219, 0.2), inset 0 1px 0 rgba(255, 255, 255, .2);
 }
 
 .app-content .eyebrow,
@@ -272,7 +270,7 @@ textarea:focus-visible,
 }
 
 .onboarding-page {
-  background: var(--palette-gradient);
+  background: var(--palette-navy);
 }
 
 .parent-panel,
