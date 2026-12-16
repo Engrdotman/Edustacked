@@ -59,7 +59,7 @@ export default function AuthenticatedHome({ navigate }) {
   const canViewReports = ['platform_superadmin', 'school_owner', 'school_admin', 'school_manager', 'principal', 'teacher', 'accountant', 'receptionist'].includes(currentRole)
 
   return (
-    <main className="app-page">
+    <main className="app-page dashboard-home-page">
       <header className="app-topbar"><BrandMark navigate={navigate} /><button className="text-button" type="button" onClick={handleSignOut} disabled={working}>Sign out</button></header>
       <section className="app-content">
         <p className="eyebrow"><span className="status-dot status-dot-online" /> YOUR EDUSTACKED WORKSPACE</p>

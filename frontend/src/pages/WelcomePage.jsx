@@ -77,11 +77,9 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
   const [showAllFeatures, setShowAllFeatures] = useState(false)
   const [showAllSteps, setShowAllSteps] = useState(false)
   const heroSlides = [
-    { type: 'image', label: 'Campus life', title: 'Students learning', image: '/images/sunny-hillside-school-campus.webp', thumbnail: '/images/sunny-hillside-school-campus-thumb.webp', alt: 'Students studying together on a sunny school campus in Nigeria' },
+    { type: 'dashboard', label: 'School dashboard', title: 'See your workspace' },
     { type: 'image', label: 'Teaching & learning', title: 'Classroom moments', image: '/images/pexels-ron-lach-10638065.webp', thumbnail: '/images/pexels-ron-lach-10638065-thumb.webp', alt: 'Students engaged in collaborative learning activities' },
     { type: 'image', label: 'School community', title: 'Growing together', image: '/images/pexels-ron-lach-10638070.webp', thumbnail: '/images/pexels-ron-lach-10638070-thumb.webp', alt: 'Educational environment fostering student growth and development' },
-    { type: 'image', label: 'Learning spaces', title: 'Modern education', image: '/images/pexels-kwakugriffn-14554003.webp', thumbnail: '/images/pexels-kwakugriffn-14554003-thumb.webp', alt: 'Contemporary learning spaces supporting educational excellence' },
-    { type: 'dashboard', label: 'School dashboard', title: 'See your workspace' },
   ]
   const visibleFeatures = showAllFeatures ? productFeatures : productFeatures.slice(0, 4)
   const visibleSteps = showAllSteps ? getStartedSteps : getStartedSteps.slice(0, 4)
@@ -125,8 +123,8 @@ export default function WelcomePage({ onLogin, onSignup, onDemo }) {
       <button className="company-training-link" onClick={() => goTo('assisted-onboarding')}>Need help training your staff? <span>See one-time training from ₦15,000 →</span></button>
       <div className="company-hero-proof"><span>For Nigerian primary and secondary schools</span><span>School-level access controls</span><span>Set up at your own pace</span></div>
     </div><div className="company-hero-visual"><div className="hero-orbit hero-orbit-one"/><div className="hero-orbit hero-orbit-two"/><div className="hero-showcase" onMouseEnter={() => setHeroHovered(true)} onMouseLeave={() => setHeroHovered(false)} onFocusCapture={() => setHeroFocused(true)} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeroFocused(false) }}>
-      <div className="hero-showcase-window"><div className="hero-slide-grid" style={{ transform: `translateX(-${activeHeroSlide * 20}%)` }}>
-        {heroSlides.map((slide, index) => <div key={index} className={`hero-slide hero-${slide.type}-slide`} aria-hidden={activeHeroSlide !== index} inert={activeHeroSlide !== index}>
+      <div className="hero-showcase-window"><div className="hero-slide-grid">
+        {heroSlides.map((slide, index) => <div key={index} className={`hero-slide hero-${slide.type}-slide${activeHeroSlide === index ? ' is-active' : ''}`} aria-hidden={activeHeroSlide !== index} inert={activeHeroSlide !== index}>
           {slide.type === 'dashboard' ? <PreviewWindow kind="dashboard" /> : <figure className="hero-image-frame"><img src={slide.image} alt={slide.alt} loading={index === activeHeroSlide ? 'eager' : 'lazy'} fetchPriority={index === activeHeroSlide ? 'high' : 'low'} decoding="async" /></figure>}
         </div>)}
       </div></div>
