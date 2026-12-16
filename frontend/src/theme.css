@@ -814,6 +814,7 @@ textarea:focus-visible,
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    /* background:white; */
   }
   .auth-page-split > .auth-panel,
   .auth-page-split > .auth-panel-signup {
@@ -832,11 +833,11 @@ textarea:focus-visible,
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    background-color:white;
+    background-color: white;
   }
   .auth-page-login .auth-card-login { margin-block: auto; }
   .auth-page-signup > .auth-panel-signup { display: block;
-  background: white; }
+  /* background: white;*/ }
 }
 
 @media (max-width: 760px) {
@@ -845,7 +846,6 @@ textarea:focus-visible,
   .company-nav .company-nav-cta { border-color: var(--palette-mist); color: var(--palette-navy); background: var(--palette-mist); }
   .company-hero {
     min-height: auto;
-    
   }
   .company-hero::after { inset: 0 0 42% 0; opacity: .07; }
   .company-hero h1 { font-size: clamp(42px, 12vw, 64px); }
@@ -975,12 +975,10 @@ textarea:focus-visible,
   min-height: clamp(620px, calc(100svh - 82px), 780px);
   overflow: hidden;
   padding: 0;
-  background-image:
-    linear-gradient(90deg, rgba(237,242,250,.98) 0%, rgba(215,227,252,.91) 38%, rgba(204,219,253,.68) 54%, rgba(204,219,253,.24) 72%, rgba(237,242,250,.08) 100%),
-    url('https://images.pexels.com/photos/8926835/pexels-photo-8926835.jpeg');
-  background-size: cover, cover;
-  background-position: center, center 43%;
-  background-repeat: no-repeat, no-repeat;
+  background-image: url('https://images.pexels.com/photos/8926835/pexels-photo-8926835.jpeg');
+  background-size: cover;
+  background-position: center 43%;
+  background-repeat: no-repeat;
   background-color: var(--palette-paper);
 }
 .company-hero::after { display: none; }
@@ -993,7 +991,7 @@ textarea:focus-visible,
   justify-content: center;
   align-self: stretch;
   padding: clamp(38px, 5vw, 82px);
-  background: linear-gradient(145deg, rgba(237,242,250,.98), rgba(215,227,252,.9) 72%, rgba(204,219,253,.74));
+  background: linear-gradient(90deg, rgba(237,242,250,.86) 0%, rgba(215,227,252,.72) 64%, rgba(204,219,253,.42) 100%);
 }
 .company-site .company-hero-copy p { color: #1f2937; }
 .company-hero-copy .company-kicker,
@@ -1012,7 +1010,6 @@ textarea:focus-visible,
   min-height: 0;
   overflow: hidden;
   padding: 0;
-  box-shadow: inset 16px 0 34px rgba(25,74,122,.12);
 }
 .hero-showcase { position: relative; width: 100%; height: 100%; }
 .hero-showcase-window {
@@ -1021,14 +1018,13 @@ textarea:focus-visible,
   aspect-ratio: auto;
   border: 0;
   border-radius: 0;
-  background: linear-gradient(90deg, var(--palette-cloud), #d7e3fc);
-  box-shadow: -18px 0 42px rgba(25,74,122,.16);
+  background: transparent;
 }
 .hero-showcase-window::after {
   position: absolute;
   z-index: 2;
   inset: 0;
-  background: linear-gradient(0deg, rgba(18,43,69,.4), transparent 34%), linear-gradient(90deg, rgba(204,219,253,.9) 0%, rgba(204,219,253,.56) 15%, rgba(204,219,253,.14) 38%, transparent 60%);
+  background: linear-gradient(0deg, rgba(18,43,69,.4), transparent 34%);
   content: '';
   pointer-events: none;
 }
@@ -1060,8 +1056,8 @@ textarea:focus-visible,
 }
 .hero-slide-controls > button.is-active::before { background: #fff; }
 .hero-slide {
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.28) 17%, #000 42%, #000 100%);
-  mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.28) 17%, #000 42%, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.38) 14%, #000 34%, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.38) 14%, #000 34%, #000 100%);
 }
 
 @media (max-width: 1000px) and (min-width: 821px) {
@@ -1074,17 +1070,19 @@ textarea:focus-visible,
     height: auto;
     min-height: auto;
     padding: 0;
-    background-image:
-      linear-gradient(180deg, rgba(237,242,250,.98) 0%, rgba(215,227,252,.9) 38%, rgba(204,219,253,.62) 65%, rgba(237,242,250,.12) 100%),
-      url('https://images.pexels.com/photos/8926835/pexels-photo-8926835.jpeg');
-    background-size: cover, cover;
-    background-position: center, center 43%;
+    background-image: url('https://images.pexels.com/photos/8926835/pexels-photo-8926835.jpeg');
+    background-size: cover;
+    background-position: center 43%;
+    background-repeat: no-repeat;
   }
-  .company-hero-copy { padding: clamp(38px, 7vw, 62px) clamp(22px, 6vw, 50px); }
+  .company-hero-copy {
+    padding: clamp(38px, 7vw, 62px) clamp(22px, 6vw, 50px);
+    background: linear-gradient(180deg, rgba(237,242,250,.88), rgba(215,227,252,.62));
+  }
   .company-hero-visual { height: clamp(360px, 62vw, 520px); min-height: 360px; }
   .hero-slide {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.3) 18%, #000 46%, #000 100%);
-    mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.3) 18%, #000 46%, #000 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.38) 14%, #000 34%, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.38) 14%, #000 34%, #000 100%);
   }
 }
 @media (max-width: 560px) {
